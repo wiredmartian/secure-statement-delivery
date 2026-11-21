@@ -38,14 +38,3 @@ type RequestMeta struct {
 	IP        string
 	UserAgent string
 }
-
-type eventType string
-
-const (
-	eventLoginSucceeded    eventType = "login_succeeded"
-	eventLoginFailed       eventType = "login_failed"
-	eventAccountLocked     eventType = "account_locked"
-	eventLogout            eventType = "logout"
-	eventPasswordChanged   eventType = "password_changed"
-	eventRefreshTokenReuse eventType = "refresh_token_reuse"
-)

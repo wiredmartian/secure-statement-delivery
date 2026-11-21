@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -144,32 +141,4 @@ func (r *repository) revokeOtherSessions(ctx context.Context, userID, keepFamily
 		return fmt.Errorf("revoke other sessions: %w", err)
 	}
 	return nil
-}
-
-func (r *repository) insertSecurityEvent(ctx context.Context, userID uuid.UUID, t eventType, meta RequestMeta, metadata map[string]any) error {
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	var ip any
-	if addr, err := netip.ParseAddr(meta.IP); err == nil {
-		ip = addr.String()
-	}
-	var ua any
-	if s := truncateRunes(strings.ToValidUTF8(meta.UserAgent, ""), 512); s != "" {
-		ua = s
-	}
-	_, err := r.db.Exec(ctx, `
-		INSERT INTO security_events (user_id, event_type, ip_address, user_agent, metadata)
-		VALUES ($1, $2, $3, $4, $5)`, userID, string(t), ip, ua, metadata)
-	if err != nil {
-		return fmt.Errorf("insert security event: %w", err)
-	}
-	return nil
-}
-
-func truncateRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
 }

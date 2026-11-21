@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wiredmartian/secure-statement-delivery/internal/audit"
 	"github.com/wiredmartian/secure-statement-delivery/internal/database"
 )
 
@@ -22,6 +23,7 @@ const (
 type Service struct {
 	pool       *pgxpool.Pool
 	repo       *repository
+	events     *audit.Repository
 	tokens     *TokenIssuer
 	refreshTTL time.Duration
 	log        *slog.Logger
@@ -32,6 +34,7 @@ func NewService(pool *pgxpool.Pool, tokens *TokenIssuer, refreshTTL time.Duratio
 	return &Service{
 		pool:       pool,
 		repo:       newRepository(pool),
+		events:     audit.NewRepository(pool),
 		tokens:     tokens,
 		refreshTTL: refreshTTL,
 		log:        log,
@@ -79,9 +82,9 @@ func (s *Service) Login(ctx context.Context, email, password string, meta Reques
 		if err != nil {
 			return TokenPair{}, err
 		}
-		s.recordEvent(ctx, u.ID, eventLoginFailed, meta, nil)
+		s.recordEvent(ctx, u.ID, audit.EventLoginFailed, meta, nil)
 		if lockedUntil != nil {
-			s.recordEvent(ctx, u.ID, eventAccountLocked, meta, map[string]any{"locked_until": lockedUntil})
+			s.recordEvent(ctx, u.ID, audit.EventAccountLocked, meta, map[string]any{"locked_until": lockedUntil})
 			return TokenPair{}, &LockedError{Until: *lockedUntil}
 		}
 		return TokenPair{}, ErrInvalidCredentials
@@ -95,7 +98,7 @@ func (s *Service) Login(ctx context.Context, email, password string, meta Reques
 	if err != nil {
 		return TokenPair{}, err
 	}
-	s.recordEvent(ctx, u.ID, eventLoginSucceeded, meta, map[string]any{"session_id": sessionID})
+	s.recordEvent(ctx, u.ID, audit.EventLoginSucceeded, meta, map[string]any{"session_id": sessionID})
 	return pair, nil
 }
 
@@ -141,7 +144,7 @@ func (s *Service) Refresh(ctx context.Context, rawToken string, meta RequestMeta
 		if reused {
 			s.log.WarnContext(ctx, "refresh token reuse detected; session revoked",
 				"user_id", session.UserID, "session_id", session.FamilyID)
-			s.recordEvent(ctx, session.UserID, eventRefreshTokenReuse, meta, map[string]any{"session_id": session.FamilyID})
+			s.recordEvent(ctx, session.UserID, audit.EventRefreshTokenReuse, meta, map[string]any{"session_id": session.FamilyID})
 		}
 		return TokenPair{}, ErrInvalidRefreshToken
 	}
@@ -153,7 +156,7 @@ func (s *Service) Logout(ctx context.Context, p Principal, meta RequestMeta) err
 	if _, err := s.repo.revokeFamily(ctx, p.UserID, p.SessionID); err != nil {
 		return err
 	}
-	s.recordEvent(ctx, p.UserID, eventLogout, meta, map[string]any{"session_id": p.SessionID})
+	s.recordEvent(ctx, p.UserID, audit.EventLogout, meta, map[string]any{"session_id": p.SessionID})
 	return nil
 }
 
@@ -195,7 +198,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, current, next
 	if err != nil {
 		return err
 	}
-	s.recordEvent(ctx, u.ID, eventPasswordChanged, meta, nil)
+	s.recordEvent(ctx, u.ID, audit.EventPasswordChanged, meta, nil)
 	return nil
 }
 
@@ -222,8 +225,11 @@ func (s *Service) issueTokens(ctx context.Context, repo *repository, userID, ses
 
 // recordEvent writes to the security log. A failure is logged but never fails
 // the request that triggered it.
-func (s *Service) recordEvent(ctx context.Context, userID uuid.UUID, t eventType, meta RequestMeta, metadata map[string]any) {
-	if err := s.repo.insertSecurityEvent(context.WithoutCancel(ctx), userID, t, meta, metadata); err != nil {
+func (s *Service) recordEvent(ctx context.Context, userID uuid.UUID, t audit.EventType, meta RequestMeta, metadata map[string]any) {
+	err := s.events.RecordEvent(context.WithoutCancel(ctx), audit.Event{
+		UserID: userID, Type: t, IP: meta.IP, UserAgent: meta.UserAgent, Metadata: metadata,
+	})
+	if err != nil {
 		s.log.ErrorContext(ctx, "record security event failed", "event_type", string(t), "error", err)
 	}
 }

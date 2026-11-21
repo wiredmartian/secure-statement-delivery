@@ -1,3 +1,3 @@
-// Package audit records and returns download-link issues and other
-// security-relevant events.
+// Package audit records security-relevant events and download-link issues,
+// and reads them back for the history endpoints.
 package audit
