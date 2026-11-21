@@ -2,3 +2,5 @@
 .env
 *.out
 coverage.*
+.env.*
+!.env.example

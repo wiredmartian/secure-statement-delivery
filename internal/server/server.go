@@ -2,13 +2,58 @@
 package server
 
 import (
+	"fmt"
+	"log/slog"
+	"net/http"
+
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/wiredmartian/secure-statement-delivery/internal/auth"
+	"github.com/wiredmartian/secure-statement-delivery/internal/config"
+	"github.com/wiredmartian/secure-statement-delivery/internal/httpx"
+	"github.com/wiredmartian/secure-statement-delivery/internal/middleware"
+	"github.com/wiredmartian/secure-statement-delivery/internal/user"
 )
 
+type Deps struct {
+	Config config.Config
+	Logger *slog.Logger
+	DB     *pgxpool.Pool
+}
+
 // New returns a configured Gin engine with all routes registered.
-func New() *gin.Engine {
+func New(d Deps) (*gin.Engine, error) {
 	r := gin.New()
-	r.Use(gin.Recovery())
-	registerRoutes(r)
-	return r
+	if err := r.SetTrustedProxies(d.Config.TrustedProxies); err != nil {
+		return nil, fmt.Errorf("trusted proxies: %w", err)
+	}
+	r.HandleMethodNotAllowed = true
+	r.Use(
+		middleware.RequestID(),
+		middleware.Logger(d.Logger),
+		middleware.Recovery(d.Logger),
+		middleware.SecurityHeaders(),
+	)
+	r.NoRoute(func(c *gin.Context) {
+		httpx.Error(c, http.StatusNotFound, httpx.CodeNotFound, "route not found")
+	})
+	r.NoMethod(func(c *gin.Context) {
+		httpx.Error(c, http.StatusMethodNotAllowed, httpx.CodeMethodNotAllowed, "method not allowed")
+	})
+
+	tokens := auth.NewTokenIssuer(d.Config.JWTSigningKey, d.Config.JWTIssuer, d.Config.AccessTokenTTL)
+	h := handlers{
+		tokens: tokens,
+		auth:   auth.NewHandler(auth.NewService(d.DB, tokens, d.Config.RefreshTokenTTL, d.Logger)),
+		user:   user.NewHandler(user.NewRepository(d.DB)),
+	}
+	registerRoutes(r, d, h)
+	return r, nil
+}
+
+type handlers struct {
+	tokens *auth.TokenIssuer
+	auth   *auth.Handler
+	user   *user.Handler
 }
