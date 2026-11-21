@@ -51,7 +51,13 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	store, err := storage.New(ctx, storage.Options{Bucket: cfg.S3Bucket, Region: cfg.AWSRegion, Endpoint: cfg.S3Endpoint})
+	// Apply pending migrations before serving. Safe with several tasks
+	// starting at once: they take turns on an advisory lock.
+	if err := database.Migrate(ctx, pool); err != nil {
+		return err
+	}
+
+	store, err := storage.New(ctx, storage.Options{Bucket: cfg.S3Bucket, Region: cfg.AWSRegion})
 	if err != nil {
 		return err
 	}

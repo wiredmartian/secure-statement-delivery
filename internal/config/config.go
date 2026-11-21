@@ -24,9 +24,8 @@ type Config struct {
 	// VPC CIDR behind an ALB). Empty means trust none and use the socket address.
 	TrustedProxies []string
 
-	AWSRegion  string
-	S3Bucket   string
-	S3Endpoint string // AWS_ENDPOINT_URL, e.g. LocalStack; empty on AWS
+	AWSRegion string
+	S3Bucket  string
 
 	BankName                 string
 	StatementRetention       time.Duration
@@ -42,7 +41,7 @@ type Config struct {
 // are never overridden, and missing default files are not an error, so on AWS
 // (no files, variables from the task definition) this does nothing.
 func Load() (Config, error) {
-	if err := loadEnvFile(); err != nil {
+	if err := LoadEnvFiles(); err != nil {
 		return Config{}, err
 	}
 
@@ -54,7 +53,6 @@ func Load() (Config, error) {
 		TrustedProxies: splitList(os.Getenv("TRUSTED_PROXIES")),
 		AWSRegion:      getenv("AWS_REGION", "eu-west-1"),
 		S3Bucket:       os.Getenv("S3_BUCKET"),
-		S3Endpoint:     os.Getenv("AWS_ENDPOINT_URL"),
 		BankName:       getenv("BANK_NAME", "Secure Statement Bank"),
 	}
 
@@ -90,7 +88,10 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-func loadEnvFile() error {
+// LoadEnvFiles loads local dotenv files into the process environment (see
+// Load). Tools that only need a few variables, like the seed command, call it
+// directly instead of loading the full config.
+func LoadEnvFiles() error {
 	if path := os.Getenv("ENV_FILE"); path != "" {
 		if err := godotenv.Load(path); err != nil {
 			return fmt.Errorf("config: load ENV_FILE %s: %w", path, err)
