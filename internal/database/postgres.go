@@ -1,5 +1,5 @@
-// Package database opens the PostgreSQL connection pool and provides
-// transaction helpers shared by the repositories.
+// Package database manages the PostgreSQL connection pool and migrations,
+// and provides transaction helpers shared by the repositories.
 package database
 
 import (
@@ -29,13 +29,14 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, errors.New("database: DATABASE_URL is not a valid connection string")
 	}
 	cfg.MaxConns = 10
+	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnIdleTime = 5 * time.Minute
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("database: open pool: %w", err)
 	}
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := pool.Ping(pingCtx); err != nil {
 		pool.Close()

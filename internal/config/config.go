@@ -4,10 +4,13 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 type Config struct {
@@ -32,7 +35,17 @@ type Config struct {
 }
 
 // Load reads configuration and reports every missing or invalid value at once.
+//
+// For local runs it first loads dotenv files into the process environment:
+// the file named by ENV_FILE, or else ./.env and ./.env.development if they
+// exist (.env wins where both set a variable). Variables that are already set
+// are never overridden, and missing default files are not an error, so on AWS
+// (no files, variables from the task definition) this does nothing.
 func Load() (Config, error) {
+	if err := loadEnvFile(); err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		HTTPAddr:       getenv("HTTP_ADDR", ":8080"),
 		DatabaseURL:    os.Getenv("DATABASE_URL"),
@@ -77,6 +90,24 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
+func loadEnvFile() error {
+	if path := os.Getenv("ENV_FILE"); path != "" {
+		if err := godotenv.Load(path); err != nil {
+			return fmt.Errorf("config: load ENV_FILE %s: %w", path, err)
+		}
+		return nil
+	}
+	// godotenv.Load never overrides a variable that is already set, so the
+	// first file to define a variable wins.
+	for _, path := range []string{".env", ".env.development"} {
+		err := godotenv.Load(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("config: load %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
 func getenv(key, fallback string) string {
 	if v, ok := os.LookupEnv(key); ok && v != "" {
 		return v
@@ -110,7 +141,7 @@ func integer(key string, fallback int) (int, error) {
 
 func splitList(v string) []string {
 	var out []string
-	for _, s := range strings.Split(v, ",") {
+	for s := range strings.SplitSeq(v, ",") {
 		if s = strings.TrimSpace(s); s != "" {
 			out = append(out, s)
 		}
