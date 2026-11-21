@@ -1,0 +1,6 @@
+.PHONY: run-api seed build test test-db up down
+
+run-api:    ; go run ./cmd/api
+seed:       ; go run ./cmd/seed
+build:      ; go build -o bin/ ./cmd/...
+test:       ; go test ./...

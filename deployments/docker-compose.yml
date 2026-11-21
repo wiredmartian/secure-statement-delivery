@@ -1,0 +1,13 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: statements
+      POSTGRES_PASSWORD: statements
+      POSTGRES_DB: statements
+    ports: ["5432:5432"]
+  localstack:
+    image: localstack/localstack:4
+    environment:
+      SERVICES: s3
+    ports: ["4566:4566"]
