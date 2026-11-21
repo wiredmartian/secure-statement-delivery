@@ -66,9 +66,8 @@ CREATE TABLE IF NOT EXISTS statements (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id      UUID NOT NULL,
     user_id         UUID NOT NULL,
-    period_type     TEXT NOT NULL CHECK (period_type IN ('1M', '3M', '6M')),
     start_date      DATE NOT NULL,
-    end_date        DATE NOT NULL,
+    end_date        DATE NOT NULL, -- inclusive; the range may be at most 3 years (enforced by the API)
     status          TEXT NOT NULL DEFAULT 'pending'
                     CHECK (status IN ('pending', 'processing', 'ready', 'failed', 'expired')),
     s3_key          TEXT,
@@ -76,6 +75,9 @@ CREATE TABLE IF NOT EXISTS statements (
     idempotency_key TEXT CHECK (char_length(idempotency_key) BETWEEN 1 AND 255),
     error_message   TEXT,
     attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0), -- retry count for the in-process worker
+    -- Highest transaction ID the PDF could include. A newer transaction in the period (or before it,
+    -- which changes the opening balance) means the PDF is stale and must not be reused.
+    source_max_transaction_id BIGINT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     started_at      TIMESTAMPTZ, -- set when a worker claims it; used to recover stuck 'processing' rows
     completed_at    TIMESTAMPTZ,
@@ -84,7 +86,8 @@ CREATE TABLE IF NOT EXISTS statements (
     -- The statement's owner must be the account's owner, enforced by the database.
     FOREIGN KEY (account_id, user_id) REFERENCES accounts(id, user_id) ON DELETE RESTRICT,
     CHECK (end_date >= start_date),
-    CHECK (status <> 'ready' OR (s3_key IS NOT NULL AND file_size IS NOT NULL))
+    -- A live ready statement has a file. Once deleted, s3_key is cleared after the S3 object is removed.
+    CHECK (status <> 'ready' OR deleted_at IS NOT NULL OR (s3_key IS NOT NULL AND file_size IS NOT NULL))
 );
 
 -- Main list: a customer's statements, newest first, cursor on (created_at, id).
@@ -95,19 +98,27 @@ CREATE INDEX IF NOT EXISTS idx_statements_user_created ON statements(user_id, cr
 CREATE INDEX IF NOT EXISTS idx_statements_account_created ON statements(account_id, created_at DESC, id DESC)
     WHERE deleted_at IS NULL;
 
--- Cache lookup and de-duplication: at most one live (in-flight or ready) statement per
--- account, period and end date. A concurrent identical request hits this index and the
--- API returns the existing row instead of queuing a second job.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_statements_account_period_end_live ON statements(account_id, period_type, end_date)
+-- Cache lookup and de-duplication: at most one live (in-flight or ready) statement per account
+-- and date range. A concurrent identical
+-- request hits this index and the API returns the existing row instead of queuing a second job.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_statements_account_range_live ON statements(account_id, start_date, end_date)
     WHERE deleted_at IS NULL AND status IN ('pending', 'processing', 'ready');
 
 -- Idempotency-Key is scoped to the customer.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_statements_user_idempotency ON statements(user_id, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
 
--- Worker startup recovery: re-queue pending rows and reclaim stale processing rows.
+-- Worker recovery: re-queue pending rows and reclaim stale processing rows.
 CREATE INDEX IF NOT EXISTS idx_statements_unfinished ON statements(status, created_at)
     WHERE status IN ('pending', 'processing');
+
+-- Expiry sweep for ready statements past their retention.
+CREATE INDEX IF NOT EXISTS idx_statements_ready_expiry ON statements(expires_at)
+    WHERE status = 'ready' AND deleted_at IS NULL;
+
+-- Retry S3 deletion for soft-deleted statements whose object is still present.
+CREATE INDEX IF NOT EXISTS idx_statements_pending_object_delete ON statements(deleted_at)
+    WHERE deleted_at IS NOT NULL AND s3_key IS NOT NULL;
 
 -- Append-only record of every presigned download link issued; powers GET /statements/{id}/downloads.
 CREATE TABLE IF NOT EXISTS download_audit (

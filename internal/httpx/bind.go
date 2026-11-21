@@ -103,6 +103,10 @@ func describe(fe validator.FieldError) string {
 		return "must be at least " + fe.Param() + " characters"
 	case "oneof":
 		return "must be one of: " + fe.Param()
+	case "uuid":
+		return "must be a UUID"
+	case "datetime":
+		return "must be a date in YYYY-MM-DD format"
 	default:
 		return "is invalid"
 	}
