@@ -15,7 +15,12 @@ import (
 	"github.com/wiredmartian/secure-statement-delivery/internal/config"
 	"github.com/wiredmartian/secure-statement-delivery/internal/database"
 	"github.com/wiredmartian/secure-statement-delivery/internal/server"
+	"github.com/wiredmartian/secure-statement-delivery/internal/statement"
+	"github.com/wiredmartian/secure-statement-delivery/internal/storage"
+	"github.com/wiredmartian/secure-statement-delivery/internal/worker"
 )
+
+const maxGenerationAttempts = 3
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -46,7 +51,26 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	engine, err := server.New(server.Deps{Config: cfg, Logger: log, DB: pool})
+	store, err := storage.New(ctx, storage.Options{Bucket: cfg.S3Bucket, Region: cfg.AWSRegion, Endpoint: cfg.S3Endpoint})
+	if err != nil {
+		return err
+	}
+
+	// Statement generation runs in-process: a goroutine pool fed by the API,
+	// with a sweeper that recovers anything the in-memory queue lost.
+	generator := statement.NewGenerator(pool, store, statement.GeneratorConfig{
+		BankName:    cfg.BankName,
+		Retention:   cfg.StatementRetention,
+		MaxAttempts: maxGenerationAttempts,
+	}, log)
+	workers := worker.New(cfg.WorkerConcurrency, 256, generator.Generate, log)
+	workers.Start()
+
+	sweepCtx, stopSweeper := context.WithCancel(context.Background())
+	defer stopSweeper()
+	go statement.NewSweeper(pool, store, workers, maxGenerationAttempts, log).Run(sweepCtx, 15*time.Second)
+
+	engine, err := server.New(server.Deps{Config: cfg, Logger: log, DB: pool, Store: store, Queue: workers})
 	if err != nil {
 		return err
 	}
@@ -68,16 +92,24 @@ func run(log *slog.Logger) error {
 	}()
 
 	select {
-	case err := <-errCh:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return err
+	case err = <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
 		}
-		return nil
 	case <-ctx.Done():
+		log.Info("shutting down")
 	}
 
-	log.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// Stop accepting requests, then let in-flight statements finish. ECS gives
+	// 30s by default between SIGTERM and SIGKILL.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	if serr := srv.Shutdown(shutdownCtx); serr != nil && err == nil {
+		err = serr
+	}
+	stopSweeper()
+	if werr := workers.Shutdown(shutdownCtx); werr != nil {
+		log.Warn("workers did not finish before shutdown deadline; unfinished statements will be retried", "error", werr)
+	}
+	return err
 }
