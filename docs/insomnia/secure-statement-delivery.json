@@ -1,0 +1,374 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-11-22T00:00:00.000Z",
+  "__export_source": "secure-statement-delivery",
+  "resources": [
+    {
+      "_id": "wrk_ssd",
+      "_type": "workspace",
+      "parentId": null,
+      "name": "Secure Statement Delivery API",
+      "scope": "collection",
+      "description": "Send in order: Auth → Login, Accounts → List accounts, Statements → 1 to 4. After-response scripts save the token and IDs into the Base Environment."
+    },
+    {
+      "_id": "env_ssd_base",
+      "_type": "environment",
+      "parentId": "wrk_ssd",
+      "name": "Base Environment",
+      "isPrivate": false,
+      "data": {
+        "base_url": "http://localhost:8080",
+        "email": "demo@example.com",
+        "password": "correct-horse-statement-42",
+        "start_date": "2026-08-23",
+        "end_date": "2026-11-22",
+        "access_token": "",
+        "refresh_token": "",
+        "account_id": "",
+        "statement_id": "",
+        "download_url": ""
+      },
+      "dataPropertyOrder": {
+        "&": [
+          "base_url",
+          "email",
+          "password",
+          "start_date",
+          "end_date",
+          "access_token",
+          "refresh_token",
+          "account_id",
+          "statement_id",
+          "download_url"
+        ]
+      }
+    },
+    {
+      "_id": "fld_health",
+      "_type": "request_group",
+      "parentId": "wrk_ssd",
+      "name": "Health",
+      "description": "",
+      "metaSortKey": -1000
+    },
+    {
+      "_id": "fld_auth",
+      "_type": "request_group",
+      "parentId": "wrk_ssd",
+      "name": "Auth",
+      "description": "",
+      "metaSortKey": -999
+    },
+    {
+      "_id": "fld_accounts",
+      "_type": "request_group",
+      "parentId": "wrk_ssd",
+      "name": "Accounts & user",
+      "description": "",
+      "metaSortKey": -998
+    },
+    {
+      "_id": "fld_statements",
+      "_type": "request_group",
+      "parentId": "wrk_ssd",
+      "name": "Statements",
+      "description": "",
+      "metaSortKey": -997
+    },
+    {
+      "_id": "req_health",
+      "_type": "request",
+      "parentId": "fld_health",
+      "name": "Liveness",
+      "method": "GET",
+      "url": "{{ _.base_url }}/health",
+      "body": {},
+      "headers": [],
+      "authentication": {},
+      "parameters": [],
+      "metaSortKey": 1,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_ready",
+      "_type": "request",
+      "parentId": "fld_health",
+      "name": "Readiness",
+      "method": "GET",
+      "url": "{{ _.base_url }}/health/ready",
+      "body": {},
+      "headers": [],
+      "authentication": {},
+      "parameters": [],
+      "metaSortKey": 2,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_login",
+      "_type": "request",
+      "parentId": "fld_auth",
+      "name": "Login",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/v1/auth/login",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"email\": \"{{ _.email }}\",\n  \"password\": \"{{ _.password }}\"\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "parameters": [],
+      "metaSortKey": 3,
+      "preRequestScript": "",
+      "afterResponseScript": "if (insomnia.response.code === 200) {\n  const body = insomnia.response.json();\n  insomnia.baseEnvironment.set(\"access_token\", body.access_token);\n  insomnia.baseEnvironment.set(\"refresh_token\", body.refresh_token);\n}\n"
+    },
+    {
+      "_id": "req_register",
+      "_type": "request",
+      "parentId": "fld_auth",
+      "name": "Register",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/v1/auth/register",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"email\": \"{% faker 'randomEmail' %}\",\n  \"password\": \"a-long-memorable-passphrase\",\n  \"full_name\": \"Sam Taylor\"\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "parameters": [],
+      "metaSortKey": 4,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_refresh",
+      "_type": "request",
+      "parentId": "fld_auth",
+      "name": "Refresh tokens",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/v1/auth/refresh",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"refresh_token\": \"{{ _.refresh_token }}\"\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "parameters": [],
+      "metaSortKey": 5,
+      "preRequestScript": "",
+      "afterResponseScript": "if (insomnia.response.code === 200) {\n  const body = insomnia.response.json();\n  insomnia.baseEnvironment.set(\"access_token\", body.access_token);\n  insomnia.baseEnvironment.set(\"refresh_token\", body.refresh_token);\n}\n"
+    },
+    {
+      "_id": "req_logout",
+      "_type": "request",
+      "parentId": "fld_auth",
+      "name": "Logout",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/v1/auth/logout",
+      "body": {},
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "parameters": [],
+      "metaSortKey": 6,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_change_password",
+      "_type": "request",
+      "parentId": "fld_auth",
+      "name": "Change password",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/v1/auth/change-password",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"current_password\": \"{{ _.password }}\",\n  \"new_password\": \"another-long-passphrase-43\"\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "parameters": [],
+      "metaSortKey": 7,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_me",
+      "_type": "request",
+      "parentId": "fld_accounts",
+      "name": "Current user",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/v1/users/me",
+      "body": {},
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "description": "",
+      "parameters": [],
+      "metaSortKey": 8,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_accounts_list",
+      "_type": "request",
+      "parentId": "fld_accounts",
+      "name": "List accounts",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/v1/accounts",
+      "body": {},
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "parameters": [],
+      "metaSortKey": 9,
+      "preRequestScript": "",
+      "afterResponseScript": "if (insomnia.response.code === 200) {\n  const items = insomnia.response.json().items || [];\n  const account = items.find((a) => a.account_number === \"62000000001\") || items[0];\n  if (account) insomnia.baseEnvironment.set(\"account_id\", account.id);\n}\n"
+    },
+    {
+      "_id": "req_account_get",
+      "_type": "request",
+      "parentId": "fld_accounts",
+      "name": "Get an account",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/v1/accounts/{{ _.account_id }}",
+      "body": {},
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "description": "",
+      "parameters": [],
+      "metaSortKey": 10,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_statement_request",
+      "_type": "request",
+      "parentId": "fld_statements",
+      "name": "1. Request a statement",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/v1/statements",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"account_id\": \"{{ _.account_id }}\",\n  \"start_date\": \"{{ _.start_date }}\",\n  \"end_date\": \"{{ _.end_date }}\"\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Idempotency-Key",
+          "value": "{% uuid 'v4' %}",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "parameters": [],
+      "metaSortKey": 11,
+      "preRequestScript": "",
+      "afterResponseScript": "if (insomnia.response.code === 200 || insomnia.response.code === 202) {\n  insomnia.baseEnvironment.set(\"statement_id\", insomnia.response.json().id);\n}\n"
+    },
+    {
+      "_id": "req_statement_status",
+      "_type": "request",
+      "parentId": "fld_statements",
+      "name": "2. Get statement status",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/v1/statements/{{ _.statement_id }}",
+      "body": {},
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "parameters": [],
+      "metaSortKey": 12,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    },
+    {
+      "_id": "req_download_link",
+      "_type": "request",
+      "parentId": "fld_statements",
+      "name": "3. Create a download link",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/v1/statements/{{ _.statement_id }}/download-link",
+      "body": {},
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "parameters": [],
+      "metaSortKey": 13,
+      "preRequestScript": "",
+      "afterResponseScript": "if (insomnia.response.code === 200) {\n  insomnia.baseEnvironment.set(\"download_url\", insomnia.response.json().url);\n}\n"
+    },
+    {
+      "_id": "req_downloads",
+      "_type": "request",
+      "parentId": "fld_statements",
+      "name": "4. Download history",
+      "method": "GET",
+      "url": "{{ _.base_url }}/api/v1/statements/{{ _.statement_id }}/downloads",
+      "body": {},
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}",
+        "prefix": ""
+      },
+      "parameters": [],
+      "metaSortKey": 14,
+      "preRequestScript": "",
+      "afterResponseScript": ""
+    }
+  ]
+}
