@@ -1,0 +1,7 @@
+# Allowlist: only what the build needs. Keeps .env files, .git and
+# infrastructure/ out of the build context and the image.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
