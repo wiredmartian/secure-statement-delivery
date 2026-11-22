@@ -31,7 +31,6 @@ type Statement struct {
 	CreatedAt              time.Time
 	CompletedAt            *time.Time
 	ExpiresAt              *time.Time
-	DeletedAt              *time.Time
 }
 
 // InFlight reports whether generation has not finished yet.

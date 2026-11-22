@@ -44,7 +44,7 @@ func NewGenerator(pool *pgxpool.Pool, store Store, cfg GeneratorConfig, log *slo
 }
 
 // Generate claims the statement and builds it. A statement that is no longer
-// pending (already done, deleted, or claimed by another worker) is skipped.
+// pending (already done or claimed by another worker) is skipped.
 func (g *Generator) Generate(ctx context.Context, id uuid.UUID) error {
 	j, err := g.repo.claim(ctx, id)
 	if errors.Is(err, errNotClaimable) {
@@ -94,11 +94,9 @@ func (g *Generator) build(ctx context.Context, j job) (size int64, txCount int, 
 		return 0, 0, err
 	}
 	if !ok {
-		// Deleted while we were generating: don't leave the file behind.
-		if err := g.store.Delete(context.WithoutCancel(ctx), key); err != nil {
-			g.log.ErrorContext(ctx, "remove object of deleted statement failed", "statement_id", j.ID, "error", err)
-		}
-		g.log.InfoContext(ctx, "statement deleted during generation; upload discarded", "statement_id", j.ID)
+		// The sweeper reclaimed this job as stuck and another attempt owns it
+		// now. That attempt writes the same key, so the object is left alone.
+		g.log.WarnContext(ctx, "statement reclaimed during generation; result not recorded", "statement_id", j.ID)
 	}
 	return size, txCount, nil
 }
