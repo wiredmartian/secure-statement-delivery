@@ -74,19 +74,14 @@ func run(reset bool) error {
 			a.FirstPostedAt.Format(time.DateOnly), a.LastPostedAt.Format(time.DateOnly), a.Balance, a.Currency)
 	}
 
-	base := "http://localhost" + port()
-	end := time.Now().UTC().Format(time.DateOnly)
-	start := time.Now().UTC().AddDate(0, -3, 1).Format(time.DateOnly)
 	fmt.Printf(`
 Try it
-  TOKEN=$(curl -s %[1]s/api/v1/auth/login -H 'Content-Type: application/json' \
-    -d '{"email":"%[2]s","password":"%[3]s"}' | jq -r .access_token)
-
-  curl -s %[1]s/api/v1/accounts -H "Authorization: Bearer $TOKEN" | jq
-
-  curl -s %[1]s/api/v1/statements -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-    -d '{"account_id":"%[4]s","start_date":"%[5]s","end_date":"%[6]s"}' | jq
-`, base, seed.DemoEmail, seed.DemoPassword, res.Accounts[0].ID, start, end)
+  Import docs/insomnia/secure-statement-delivery.json into Insomnia, then send:
+    Auth > Login
+    Accounts & user > List accounts
+    Statements > 1. Request a statement, 2. Get statement status, 3. Create a download link
+  The API is at http://localhost%s. See section 6 of the README.
+`, port())
 	return nil
 }
 

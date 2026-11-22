@@ -182,6 +182,14 @@ func (g *generator) days(fn func(day time.Time)) {
 	}
 }
 
+// generate returns the account's transactions in posting order.
+func generate(spec accountSpec, start, now time.Time, rng *rand.Rand) []txn {
+	g := &generator{rng: rng, start: start, now: now, openedAt: spec.openedAt}
+	spec.generate(g)
+	sort.SliceStable(g.out, func(i, j int) bool { return g.out[i].at.Before(g.out[j].at) })
+	return g.out
+}
+
 func seedAccount(ctx context.Context, tx pgx.Tx, userID uuid.UUID, spec accountSpec, start, now time.Time, rng *rand.Rand) (Account, error) {
 	acc := Account{Number: spec.number, Type: spec.kind, Currency: "ZAR"}
 	if err := tx.QueryRow(ctx, `
@@ -191,14 +199,12 @@ func seedAccount(ctx context.Context, tx pgx.Tx, userID uuid.UUID, spec accountS
 		return Account{}, fmt.Errorf("insert account %s: %w", spec.number, err)
 	}
 
-	g := &generator{rng: rng, start: start, now: now, openedAt: spec.openedAt}
-	spec.generate(g)
-	sort.SliceStable(g.out, func(i, j int) bool { return g.out[i].at.Before(g.out[j].at) })
+	txns := generate(spec, start, now, rng)
 
 	// Running balance, so every statement's opening and closing balances reconcile.
-	rows := make([][]any, len(g.out))
+	rows := make([][]any, len(txns))
 	var balance int64
-	for i, t := range g.out {
+	for i, t := range txns {
 		balance += t.cents
 		rows[i] = []any{acc.ID, t.at, t.description, numeric(t.cents), numeric(balance)}
 	}
@@ -208,17 +214,18 @@ func seedAccount(ctx context.Context, tx pgx.Tx, userID uuid.UUID, spec accountS
 		return Account{}, fmt.Errorf("insert transactions for %s: %w", spec.number, err)
 	}
 
-	acc.Transactions = len(g.out)
-	if len(g.out) > 0 {
-		acc.FirstPostedAt, acc.LastPostedAt = g.out[0].at, g.out[len(g.out)-1].at
+	acc.Transactions = len(txns)
+	if len(txns) > 0 {
+		acc.FirstPostedAt, acc.LastPostedAt = txns[0].at, txns[len(txns)-1].at
 	}
 	acc.Balance = formatCents(balance)
 	return acc, nil
 }
 
-// currentAccount is a busy small-business account: roughly 23 transactions a
-// day over three years, i.e. tens of thousands of rows, so statement
-// generation has to work in batches.
+// Every account gets 25,000 to 50,000 transactions over the three years
+// (roughly 23 to 45 a day), so statement generation can be measured at volume.
+
+// currentAccount is a busy small-business account: about 35 transactions a day.
 func currentAccount(g *generator) {
 	g.add(g.openedAt.Add(9*time.Hour), "Opening deposit", 75_000_00)
 	g.days(func(day time.Time) {
@@ -228,17 +235,17 @@ func currentAccount(g *generator) {
 		if day.Day() == 28 {
 			g.add(day.Add(20*time.Hour), "Monthly account fee", -295_00)
 		}
-		n := 15 + g.rng.IntN(16) // 15–30 a day
+		n := 25 + g.rng.IntN(21) // 25–45 a day
 		for range n {
 			switch r := g.rng.IntN(100); {
 			case r < 58:
 				m := merchants[g.rng.IntN(len(merchants))]
-				g.add(g.at(day), "Card purchase – "+m, -g.between(25, 1_400))
+				g.add(g.at(day), "Card purchase – "+m, -g.between(25, 1_100))
 			case r < 84:
-				g.add(g.at(day), fmt.Sprintf("Payment received – INV-%06d", g.rng.IntN(1_000_000)), g.between(400, 8_000))
+				g.add(g.at(day), fmt.Sprintf("Payment received – INV-%06d", g.rng.IntN(1_000_000)), g.between(400, 6_500))
 			case r < 95:
 				s := suppliers[g.rng.IntN(len(suppliers))]
-				g.add(g.at(day), "EFT payment – "+s, -g.between(300, 7_500))
+				g.add(g.at(day), "EFT payment – "+s, -g.between(300, 6_000))
 			default:
 				g.add(g.at(day), "ATM withdrawal – "+atms[g.rng.IntN(len(atms))], -int64((1+g.rng.IntN(20))*100_00))
 			}
@@ -246,11 +253,19 @@ func currentAccount(g *generator) {
 	})
 }
 
-// savingsAccount has a monthly transfer in, monthly interest and the odd withdrawal.
+// savingsAccount saves the round-up of every card purchase on the linked
+// current account (about 30 a day), plus a monthly transfer in, monthly
+// interest and the odd withdrawal. Its balance never goes negative.
 func savingsAccount(g *generator) {
 	g.add(g.openedAt.Add(10*time.Hour), "Opening deposit", 10_000_00)
 	balance := int64(10_000_00)
 	g.days(func(day time.Time) {
+		n := 22 + g.rng.IntN(17) // 22–38 round-ups a day
+		for range n {
+			amt := int64(1 + g.rng.IntN(999)) // R0.01–R9.99
+			balance += amt
+			g.add(g.at(day), "Round-up – "+merchants[g.rng.IntN(len(merchants))], amt)
+		}
 		switch day.Day() {
 		case 26:
 			amt := g.between(1_500, 5_000)
@@ -261,23 +276,30 @@ func savingsAccount(g *generator) {
 			balance += interest
 			g.add(day.Add(23*time.Hour), "Interest", interest)
 		}
-		if g.rng.IntN(60) == 0 && balance > 5_000_00 {
-			amt := g.between(500, 4_000)
+		if g.rng.IntN(20) == 0 && balance > 5_000_00 {
+			amt := min(g.between(500, 4_000), balance-1_000_00)
 			balance -= amt
 			g.add(g.at(day), "Transfer to current account", -amt)
 		}
 	})
 }
 
-// creditCard has purchases most days and a monthly repayment, so its balance
-// is usually negative (money owed).
+// creditCard is a company card used by several employees: about 32
+// purchases a day and a monthly repayment, so its balance is usually
+// negative (money owed).
 func creditCard(g *generator) {
 	var owed int64
 	g.days(func(day time.Time) {
-		if g.rng.IntN(100) < 45 {
-			amt := g.between(40, 2_200)
+		n := 25 + g.rng.IntN(16) // 25–40 a day
+		for range n {
+			amt := g.between(15, 900)
 			owed += amt
 			g.add(g.at(day), "Card purchase – "+merchants[g.rng.IntN(len(merchants))], -amt)
+		}
+		if g.rng.IntN(25) == 0 {
+			amt := g.between(50, 600)
+			owed -= amt
+			g.add(g.at(day), "Refund – "+merchants[g.rng.IntN(len(merchants))], amt)
 		}
 		if day.Day() == 5 && owed > 0 {
 			pay := owed * int64(70+g.rng.IntN(31)) / 100 // pays 70–100% of the balance
