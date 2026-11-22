@@ -1,0 +1,66 @@
+# Local stack: PostgreSQL, a one-off seed run, then the API on :8080.
+# Statements are stored in a real S3 bucket in your own AWS account.
+#
+#   S3_BUCKET=my-bucket AWS_PROFILE=my-profile JWT_SIGNING_KEY=$(openssl rand -base64 48) \
+#     docker compose up --build
+#
+# Values can also come from a .env file next to this one (or --env-file).
+# Missing or invalid values make the api container exit with a message
+# listing all of them (see `docker compose logs api`).
+# Credentials: either AWS_PROFILE (your ~/.aws is mounted read-only) or
+# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN.
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://statements:statements@postgres:5432/statements?sslmode=disable
+
+x-aws-env: &aws-env
+  AWS_REGION: ${AWS_REGION:-eu-west-1}
+  AWS_PROFILE: ${AWS_PROFILE:-}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: statements
+      POSTGRES_PASSWORD: statements
+      POSTGRES_DB: statements
+    # Host port only; containers use postgres:5432. Change it if 5432 is taken.
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U statements -d statements"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Applies migrations and seeds the demo user, then exits. Does nothing if
+  # the demo user already exists.
+  seed:
+    build: .
+    image: secure-statement-delivery:local
+    entrypoint: ["/usr/local/bin/seed"]
+    environment:
+      <<: *app-env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    image: secure-statement-delivery:local
+    environment:
+      <<: [*app-env, *aws-env]
+      S3_BUCKET: ${S3_BUCKET:-}
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-}
+      BANK_NAME: ${BANK_NAME:-Secure Statement Bank}
+      STATEMENT_RETENTION: ${STATEMENT_RETENTION:-720h}
+    volumes:
+      - ${HOME}/.aws:/home/nonroot/.aws:ro
+    ports: ["8080:8080"]
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    stop_grace_period: 30s
+
+volumes:
+  pgdata:

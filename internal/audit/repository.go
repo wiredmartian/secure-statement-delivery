@@ -23,7 +23,6 @@ const (
 	EventPasswordChanged    EventType = "password_changed"
 	EventRefreshTokenReuse  EventType = "refresh_token_reuse"
 	EventDownloadLinkIssued EventType = "download_link_issued"
-	EventStatementDeleted   EventType = "statement_deleted"
 )
 
 // Event is one row of the security log behind GET /users/me/activity.

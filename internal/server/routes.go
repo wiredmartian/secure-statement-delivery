@@ -30,14 +30,11 @@ func registerRoutes(r *gin.Engine, h handlers) {
 
 	authed.GET("/accounts", h.account.List)
 	authed.GET("/accounts/:accountId", h.account.Get)
-	authed.GET("/accounts/:accountId/statements", h.statement.ListForAccount)
 
 	// Statement creation is also capped per customer per hour in the service.
 	authed.POST("/statements", middleware.PerIP(2*time.Second, 10), h.statement.Request)
-	authed.GET("/statements", h.statement.List)
 	// Status polling: generous, but bounded as a safety net.
 	authed.GET("/statements/:id", middleware.PerIP(200*time.Millisecond, 30), h.statement.Get)
-	authed.DELETE("/statements/:id", h.statement.Delete)
 	authed.POST("/statements/:id/download-link", middleware.PerIP(2*time.Second, 10), h.statement.DownloadLink)
 	authed.GET("/statements/:id/downloads", h.statement.Downloads)
 

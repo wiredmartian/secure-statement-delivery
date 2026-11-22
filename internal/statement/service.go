@@ -13,7 +13,6 @@ import (
 
 	"github.com/wiredmartian/secure-statement-delivery/internal/account"
 	"github.com/wiredmartian/secure-statement-delivery/internal/audit"
-	"github.com/wiredmartian/secure-statement-delivery/internal/httpx"
 )
 
 // Store is the object storage the service needs; *storage.S3 implements it.
@@ -29,8 +28,8 @@ type Enqueuer interface {
 }
 
 type Config struct {
-	// Retention is how long a generated PDF stays downloadable. Keep it in line
-	// with the S3 lifecycle rule that deletes the objects.
+	// Retention is how long a generated PDF stays downloadable. The sweeper
+	// deletes the object from S3 shortly after.
 	Retention time.Duration
 	// RequestsPerHour caps new statements per customer. Reused statements don't count.
 	RequestsPerHour int
@@ -135,7 +134,7 @@ func (s *Service) Request(ctx context.Context, userID uuid.UUID, in RequestInput
 
 // replay answers a retried request that carried the same Idempotency-Key.
 func replay(existing Statement, accountID uuid.UUID, start, end time.Time) (Statement, error) {
-	if existing.DeletedAt != nil || existing.AccountID != accountID ||
+	if existing.AccountID != accountID ||
 		!existing.StartDate.Equal(start) || !existing.EndDate.Equal(end) {
 		return Statement{}, ErrIdempotencyKeyReused
 	}
@@ -192,39 +191,7 @@ func (s *Service) checkRateLimit(ctx context.Context, userID uuid.UUID) error {
 
 // Get returns one of the caller's statements.
 func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (Statement, error) {
-	return s.repo.get(ctx, userID, id, false)
-}
-
-type ListInput struct {
-	AccountID *uuid.UUID
-	Status    string
-	Cursor    *httpx.Cursor
-	PageSize  int
-}
-
-// List returns a page of the caller's statements, newest first, and the
-// cursor for the next page ("" when there is none).
-func (s *Service) List(ctx context.Context, userID uuid.UUID, in ListInput) ([]Statement, string, error) {
-	if in.AccountID != nil {
-		if _, err := s.accounts.Get(ctx, userID, *in.AccountID); err != nil {
-			if errors.Is(err, account.ErrNotFound) {
-				return nil, "", ErrAccountNotFound
-			}
-			return nil, "", err
-		}
-	}
-	items, more, err := s.repo.list(ctx, listFilter{
-		UserID: userID, AccountID: in.AccountID, Status: in.Status, Cursor: in.Cursor, Limit: in.PageSize,
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	next := ""
-	if more {
-		last := items[len(items)-1]
-		next = httpx.EncodeCursor(httpx.Cursor{CreatedAt: last.CreatedAt, ID: last.ID})
-	}
-	return items, next, nil
+	return s.repo.get(ctx, userID, id)
 }
 
 // DownloadLink is a presigned URL and when it stops working.
@@ -236,13 +203,11 @@ type DownloadLink struct {
 // IssueDownloadLink records the issue in the audit log and returns a
 // short-lived presigned URL. No link is returned unless the audit row was written.
 func (s *Service) IssueDownloadLink(ctx context.Context, userID, id uuid.UUID, ttl time.Duration, meta RequestMeta) (DownloadLink, error) {
-	st, err := s.repo.get(ctx, userID, id, true)
+	st, err := s.repo.get(ctx, userID, id)
 	if err != nil {
 		return DownloadLink{}, err
 	}
 	switch {
-	case st.DeletedAt != nil:
-		return DownloadLink{}, &GoneError{Reason: "statement has been deleted"}
 	case st.Status == StatusExpired:
 		return DownloadLink{}, &GoneError{Reason: "statement has expired; request it again"}
 	case st.Status != StatusReady || st.S3Key == nil:
@@ -269,29 +234,9 @@ func (s *Service) IssueDownloadLink(ctx context.Context, userID, id uuid.UUID, t
 	return DownloadLink{URL: url, ExpiresAt: expiresAt}, nil
 }
 
-// Delete soft-deletes the statement and removes its PDF. If S3 is briefly
-// unavailable the sweeper retries the object delete; the statement is already
-// unreachable either way.
-func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID, meta RequestMeta) error {
-	st, err := s.repo.softDelete(ctx, userID, id)
-	if err != nil {
-		return err
-	}
-	if st.S3Key != nil {
-		if err := s.store.Delete(ctx, *st.S3Key); err != nil {
-			s.log.ErrorContext(ctx, "delete statement object failed; will retry", "statement_id", id, "error", err)
-		} else if err := s.repo.clearS3Key(ctx, id); err != nil {
-			s.log.ErrorContext(ctx, "clear statement key failed", "statement_id", id, "error", err)
-		}
-	}
-	s.recordEvent(ctx, userID, audit.EventStatementDeleted, meta, map[string]any{"statement_id": id})
-	return nil
-}
-
-// Downloads returns the link-issue history of one of the caller's statements,
-// including deleted ones.
+// Downloads returns the link-issue history of one of the caller's statements.
 func (s *Service) Downloads(ctx context.Context, userID, id uuid.UUID) ([]audit.Download, error) {
-	if _, err := s.repo.get(ctx, userID, id, true); err != nil {
+	if _, err := s.repo.get(ctx, userID, id); err != nil {
 		return nil, err
 	}
 	return s.audit.Downloads(ctx, id, userID, 100)

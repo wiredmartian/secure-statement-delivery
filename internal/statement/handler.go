@@ -22,9 +22,6 @@ const (
 	codeIdempotencyKeyReused = "idempotency_key_reused"
 	codeRateLimited          = "statement_rate_limited"
 
-	defaultPageSize = 20
-	maxPageSize     = 100
-
 	defaultLinkTTL = 300 * time.Second
 	maxLinkTTL     = 900 * time.Second
 
@@ -135,79 +132,6 @@ func (h *Handler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, toResponse(st))
 }
 
-// List handles GET /statements.
-func (h *Handler) List(c *gin.Context) {
-	var accountID *uuid.UUID
-	if v := c.Query("account_id"); v != "" {
-		id, err := uuid.Parse(v)
-		if err != nil {
-			httpx.ValidationError(c, []httpx.FieldError{{Field: "account_id", Message: "must be a UUID"}})
-			return
-		}
-		accountID = &id
-	}
-	h.list(c, accountID)
-}
-
-// ListForAccount handles GET /accounts/:accountId/statements.
-func (h *Handler) ListForAccount(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("accountId"))
-	if err != nil {
-		httpx.Error(c, http.StatusNotFound, codeAccountNotFound, "account not found")
-		return
-	}
-	h.list(c, &id)
-}
-
-func (h *Handler) list(c *gin.Context, accountID *uuid.UUID) {
-	in := ListInput{AccountID: accountID, PageSize: defaultPageSize}
-	var problems []httpx.FieldError
-
-	if v := c.Query("status"); v != "" {
-		switch v {
-		case StatusPending, StatusProcessing, StatusReady, StatusFailed, StatusExpired:
-			in.Status = v
-		default:
-			problems = append(problems, httpx.FieldError{Field: "status", Message: "must be one of: pending processing ready failed expired"})
-		}
-	}
-	if v := c.Query("page_size"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > maxPageSize {
-			problems = append(problems, httpx.FieldError{Field: "page_size", Message: "must be between 1 and 100"})
-		} else {
-			in.PageSize = n
-		}
-	}
-	if v := c.Query("cursor"); v != "" {
-		cur, err := httpx.DecodeCursor(v)
-		if err != nil {
-			problems = append(problems, httpx.FieldError{Field: "cursor", Message: "is invalid"})
-		} else {
-			in.Cursor = &cur
-		}
-	}
-	if len(problems) > 0 {
-		httpx.ValidationError(c, problems)
-		return
-	}
-
-	items, next, err := h.svc.List(c.Request.Context(), auth.MustPrincipal(c).UserID, in)
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	out := make([]statementResponse, len(items))
-	for i, s := range items {
-		out[i] = toResponse(s)
-	}
-	var nextCursor *string
-	if next != "" {
-		nextCursor = &next
-	}
-	c.JSON(http.StatusOK, gin.H{"items": out, "next_cursor": nextCursor})
-}
-
 type downloadLinkBody struct {
 	ExpiresInSeconds int `json:"expires_in_seconds" binding:"omitempty,min=1"`
 }
@@ -240,19 +164,6 @@ func (h *Handler) DownloadLink(c *gin.Context) {
 		"expires_at":         link.ExpiresAt,
 		"expires_in_seconds": int(math.Round(time.Until(link.ExpiresAt).Seconds())),
 	})
-}
-
-// Delete handles DELETE /statements/:id.
-func (h *Handler) Delete(c *gin.Context) {
-	id, ok := statementID(c)
-	if !ok {
-		return
-	}
-	if err := h.svc.Delete(c.Request.Context(), auth.MustPrincipal(c).UserID, id, requestMeta(c)); err != nil {
-		h.fail(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
 }
 
 // Downloads handles GET /statements/:id/downloads.
