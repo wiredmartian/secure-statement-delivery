@@ -13,7 +13,7 @@ import (
 //   - re-queues pending statements that were never picked up or are due a retry
 //   - resets statements stuck in processing after a crash
 //   - marks ready statements past retention as expired
-//   - retries S3 deletes for soft-deleted statements
+//   - deletes expired statements' PDFs from S3
 //
 // Every step is a conditional UPDATE or an idempotent job, so several API
 // tasks can run sweepers at the same time.
@@ -73,12 +73,13 @@ func (s *Sweeper) sweep(ctx context.Context) {
 		s.log.ErrorContext(ctx, "sweep: expire ready", "error", err)
 	}
 
-	orphans, err := s.repo.orphanedObjects(ctx, 100)
+	// Wait out the longest download-link lifetime after expiry before deleting.
+	expired, err := s.repo.expiredObjects(ctx, maxLinkTTL, 100)
 	if err != nil {
-		s.log.ErrorContext(ctx, "sweep: orphaned objects", "error", err)
+		s.log.ErrorContext(ctx, "sweep: expired objects", "error", err)
 		return
 	}
-	for _, o := range orphans {
+	for _, o := range expired {
 		if err := s.store.Delete(ctx, o.Key); err != nil {
 			s.log.ErrorContext(ctx, "sweep: delete object", "statement_id", o.ID, "error", err)
 			continue
