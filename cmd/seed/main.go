@@ -78,14 +78,14 @@ func run(reset bool) error {
 Try it
   Import docs/insomnia/secure-statement-delivery.json into Insomnia, then send:
     Auth > Login
-    Accounts & user > List accounts
+    Accounts > List accounts
     Statements > 1. Request a statement, 2. Get statement status, 3. Create a download link
   The API is at http://localhost%s. See section 6 of the README.
 `, port())
 	return nil
 }
 
-// port returns ":8080"-style suffix from HTTP_ADDR for the example commands.
+// port returns the ":8080"-style suffix of HTTP_ADDR for the printed API URL.
 func port() string {
 	addr := os.Getenv("HTTP_ADDR")
 	if i := strings.LastIndex(addr, ":"); i >= 0 {

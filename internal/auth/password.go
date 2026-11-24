@@ -42,9 +42,9 @@ func HashPassword(password string) (string, error) {
 		argon2.Version, p.memory, p.iterations, p.parallelism, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
-// VerifyPassword reports whether password matches the encoded hash, comparing
+// verifyPassword reports whether password matches the encoded hash, comparing
 // in constant time.
-func VerifyPassword(password, encoded string) (bool, error) {
+func verifyPassword(password, encoded string) (bool, error) {
 	p, salt, key, err := decodeHash(encoded)
 	if err != nil {
 		return false, err
@@ -89,5 +89,5 @@ var (
 // an unknown email cannot be told apart from a wrong password by latency.
 func equalizeTiming(password string) {
 	dummyHashOnce.Do(func() { dummyHash, _ = HashPassword("timing-equalisation-only") })
-	_, _ = VerifyPassword(password, dummyHash)
+	_, _ = verifyPassword(password, dummyHash)
 }

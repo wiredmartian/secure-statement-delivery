@@ -34,7 +34,16 @@ func New(ctx context.Context, opts Options) (*S3, error) {
 	if opts.Bucket == "" {
 		return nil, errors.New("storage: bucket is required")
 	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(opts.Region))
+	cfg, err := awsconfig.LoadDefaultConfig(ctx,
+		awsconfig.WithRegion(opts.Region),
+		// A presigned URL stops working when the credentials that signed it
+		// expire. Temporary credentials (the ECS task role, SSO) are replaced
+		// this long before they expire, so every link outlives its own
+		// expiry, which is at most 15 minutes.
+		awsconfig.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) {
+			o.ExpiryWindow = 20 * time.Minute
+		}),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("storage: load aws config: %w", err)
 	}
@@ -55,15 +64,6 @@ func (s *S3) Put(ctx context.Context, key string, body io.Reader, size int64) er
 	})
 	if err != nil {
 		return fmt.Errorf("storage: put %s: %w", key, err)
-	}
-	return nil
-}
-
-// Delete removes an object. Deleting a missing key is not an error.
-func (s *S3) Delete(ctx context.Context, key string) error {
-	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key)})
-	if err != nil {
-		return fmt.Errorf("storage: delete %s: %w", key, err)
 	}
 	return nil
 }

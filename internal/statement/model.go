@@ -19,13 +19,11 @@ const (
 type Statement struct {
 	ID                     uuid.UUID
 	AccountID              uuid.UUID
-	UserID                 uuid.UUID
 	StartDate              time.Time
 	EndDate                time.Time
 	Status                 string
 	S3Key                  *string
 	FileSize               *int64
-	IdempotencyKey         *string
 	ErrorMessage           *string
 	SourceMaxTransactionID *int64
 	CreatedAt              time.Time

@@ -78,7 +78,7 @@ func run(log *slog.Logger) error {
 
 	sweepCtx, stopSweeper := context.WithCancel(context.Background())
 	defer stopSweeper()
-	go statement.NewSweeper(pool, store, workers, maxGenerationAttempts, log).Run(sweepCtx, 15*time.Second)
+	go statement.NewSweeper(pool, workers, maxGenerationAttempts, log).Run(sweepCtx, 15*time.Second)
 
 	engine, err := server.New(server.Deps{Config: cfg, Logger: log, DB: pool, Store: store, Queue: workers})
 	if err != nil {

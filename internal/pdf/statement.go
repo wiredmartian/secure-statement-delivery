@@ -141,8 +141,8 @@ func (s *StatementWriter) Add(l StatementLine) error {
 	}
 	s.text(colDate, s.y, fontRegular, fontSize, l.Date.Format("02 Jan 2006"))
 	s.text(colDescription, s.y, fontRegular, fontSize, s.truncate(fontRegular, fontSize, l.Description, descriptionWidth))
-	s.textRight(colAmountRight, s.y, fontRegular, fontSize, FormatAmount(l.Amount))
-	s.textRight(colBalanceRight, s.y, fontRegular, fontSize, FormatAmount(l.Balance))
+	s.textRight(colAmountRight, s.y, fontRegular, fontSize, formatAmount(l.Amount))
+	s.textRight(colBalanceRight, s.y, fontRegular, fontSize, formatAmount(l.Balance))
 	s.y += rowHeight
 	s.rowsLeft--
 	s.written++
@@ -210,10 +210,10 @@ func (s *StatementWriter) drawFirstPageHeader() {
 		{"Statement period", displayDate(h.From) + " to " + displayDate(h.To)},
 	}
 	right := [][2]string{
-		{"Opening balance", FormatAmount(h.OpeningBalance)},
-		{"Total credits", FormatAmount(h.TotalCredits)},
-		{"Total debits", FormatAmount(h.TotalDebits)},
-		{"Closing balance", FormatAmount(h.ClosingBalance)},
+		{"Opening balance", formatAmount(h.OpeningBalance)},
+		{"Total credits", formatAmount(h.TotalCredits)},
+		{"Total debits", formatAmount(h.TotalDebits)},
+		{"Closing balance", formatAmount(h.ClosingBalance)},
 		{"Transactions", fmt.Sprintf("%d", h.TransactionCount)},
 	}
 	summaryX := pageWidth/2 + 30
@@ -317,8 +317,8 @@ func (s *StatementWriter) line(x1, y1, x2, y2, width, gray float64) {
 	s.pdf.SetGrayStroke(0)
 }
 
-// FormatAmount adds thousands separators to a decimal string: "-1234567.8" -> "-1,234,567.80".
-func FormatAmount(v string) string {
+// formatAmount adds thousands separators to a decimal string: "-1234567.8" -> "-1,234,567.80".
+func formatAmount(v string) string {
 	v = strings.TrimSpace(v)
 	sign := ""
 	if strings.HasPrefix(v, "-") {
@@ -343,7 +343,7 @@ func FormatAmount(v string) string {
 }
 
 func displayDate(t time.Time) string { return t.Format("02 Jan 2006") }
-func isoDate(t time.Time) string     { return t.Format("2006-01-02") }
+func isoDate(t time.Time) string     { return t.Format(time.DateOnly) }
 
 func titleCase(s string) string {
 	if s == "" {

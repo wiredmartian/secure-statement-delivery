@@ -42,7 +42,7 @@ func TestBindJSON(t *testing.T) {
 		{"trailing data", "application/json", `{"email":"a@b.co","full_name":"Jo"} {}`, false, 400, CodeInvalidJSON, "single"},
 		{"wrong type", "application/json", `{"email":5,"full_name":"Jo"}`, false, 400, CodeInvalidJSON, "email"},
 		{"validation", "application/json", `{"email":"nope","full_name":"Toolong"}`, false, 400, CodeValidation, "full_name"},
-		{"too large", "application/json", `{"email":"` + strings.Repeat("a", MaxJSONBodyBytes) + `"}`, false, 413, CodeBodyTooLarge, ""},
+		{"too large", "application/json", `{"email":"` + strings.Repeat("a", maxJSONBodyBytes) + `"}`, false, 413, CodeBodyTooLarge, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

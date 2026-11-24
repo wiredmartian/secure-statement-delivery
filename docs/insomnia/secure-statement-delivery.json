@@ -65,7 +65,7 @@
       "_id": "fld_accounts",
       "_type": "request_group",
       "parentId": "wrk_ssd",
-      "name": "Accounts & user",
+      "name": "Accounts",
       "description": "",
       "metaSortKey": -998
     },
@@ -219,26 +219,6 @@
       },
       "parameters": [],
       "metaSortKey": 7,
-      "preRequestScript": "",
-      "afterResponseScript": ""
-    },
-    {
-      "_id": "req_me",
-      "_type": "request",
-      "parentId": "fld_accounts",
-      "name": "Current user",
-      "method": "GET",
-      "url": "{{ _.base_url }}/api/v1/users/me",
-      "body": {},
-      "headers": [],
-      "authentication": {
-        "type": "bearer",
-        "token": "{{ _.access_token }}",
-        "prefix": ""
-      },
-      "description": "",
-      "parameters": [],
-      "metaSortKey": 8,
       "preRequestScript": "",
       "afterResponseScript": ""
     },

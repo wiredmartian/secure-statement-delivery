@@ -7,14 +7,10 @@ import (
 )
 
 type user struct {
-	ID               uuid.UUID
-	Email            string
-	PasswordHash     string
-	FullName         string
-	EmailVerified    bool
-	FailedLoginCount int
-	LockedUntil      *time.Time
-	CreatedAt        time.Time
+	ID           uuid.UUID
+	Email        string
+	PasswordHash string
+	LockedUntil  *time.Time
 }
 
 type refreshToken struct {

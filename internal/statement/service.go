@@ -18,7 +18,6 @@ import (
 // Store is the object storage the service needs; *storage.S3 implements it.
 type Store interface {
 	Put(ctx context.Context, key string, body io.Reader, size int64) error
-	Delete(ctx context.Context, key string) error
 	PresignGet(ctx context.Context, key, filename string, ttl time.Duration) (string, error)
 }
 
@@ -28,9 +27,6 @@ type Enqueuer interface {
 }
 
 type Config struct {
-	// Retention is how long a generated PDF stays downloadable. The sweeper
-	// deletes the object from S3 shortly after.
-	Retention time.Duration
 	// RequestsPerHour caps new statements per customer. Reused statements don't count.
 	RequestsPerHour int
 }

@@ -47,8 +47,7 @@ func New(concurrency, queueSize int, h Handler, log *slog.Logger) *Pool {
 // Start launches the workers.
 func (p *Pool) Start() {
 	for range p.concurrency {
-		p.wg.Add(1)
-		go p.loop()
+		p.wg.Go(p.loop)
 	}
 }
 
@@ -86,7 +85,6 @@ func (p *Pool) Shutdown(ctx context.Context) error {
 }
 
 func (p *Pool) loop() {
-	defer p.wg.Done()
 	for {
 		select {
 		case <-p.stop:

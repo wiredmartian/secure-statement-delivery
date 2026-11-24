@@ -11,11 +11,11 @@ const (
 	minDistinctRunes  = 4
 )
 
-// ValidatePassword applies the password policy: length 12 to 128 characters,
+// validatePassword applies the password policy: length 12 to 128 characters,
 // not trivially repetitive, and not built from the user's email address.
 // Composition rules (digits, symbols) are deliberately not required, in line
 // with NIST SP 800-63B.
-func ValidatePassword(password, email string) error {
+func validatePassword(password, email string) error {
 	n := utf8.RuneCountInString(password)
 	if n < minPasswordLength {
 		return &PasswordPolicyError{Reason: "password must be at least 12 characters"}

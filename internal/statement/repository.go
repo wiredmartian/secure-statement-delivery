@@ -20,14 +20,14 @@ func newRepository(db database.DBTX) *repository { return &repository{db: db} }
 // reads are correct even before the sweeper updates the row.
 const effectiveStatus = `CASE WHEN s.status = 'ready' AND s.expires_at <= now() THEN 'expired' ELSE s.status END`
 
-const columns = `s.id, s.account_id, s.user_id, s.start_date, s.end_date, ` + effectiveStatus + `,
-	s.s3_key, s.file_size, s.idempotency_key, s.error_message, s.source_max_transaction_id,
+const columns = `s.id, s.account_id, s.start_date, s.end_date, ` + effectiveStatus + `,
+	s.s3_key, s.file_size, s.error_message, s.source_max_transaction_id,
 	s.created_at, s.completed_at, s.expires_at`
 
 func scan(row pgx.Row) (Statement, error) {
 	var s Statement
-	err := row.Scan(&s.ID, &s.AccountID, &s.UserID, &s.StartDate, &s.EndDate, &s.Status,
-		&s.S3Key, &s.FileSize, &s.IdempotencyKey, &s.ErrorMessage, &s.SourceMaxTransactionID,
+	err := row.Scan(&s.ID, &s.AccountID, &s.StartDate, &s.EndDate, &s.Status,
+		&s.S3Key, &s.FileSize, &s.ErrorMessage, &s.SourceMaxTransactionID,
 		&s.CreatedAt, &s.CompletedAt, &s.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Statement{}, ErrNotFound
@@ -74,8 +74,7 @@ func (r *repository) hasNewerTransactions(ctx context.Context, accountID uuid.UU
 }
 
 // markExpired releases a ready statement's live slot so the range can be
-// regenerated. expires_at moves forward to now, which starts the countdown to
-// the sweeper deleting its PDF.
+// regenerated. expires_at moves forward to now, recording when it expired.
 func (r *repository) markExpired(ctx context.Context, id uuid.UUID) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE statements SET status = 'expired', expires_at = LEAST(expires_at, now())
@@ -163,8 +162,7 @@ func (r *repository) claim(ctx context.Context, id uuid.UUID) (job, error) {
 }
 
 // markReady completes a statement. It returns false if the sweeper reclaimed
-// the statement while it was generating, in which case the caller removes the
-// uploaded object.
+// the statement while it was generating; another attempt then owns it.
 func (r *repository) markReady(ctx context.Context, id uuid.UUID, key string, size, watermark int64, retention time.Duration) (bool, error) {
 	tag, err := r.db.Exec(ctx, `
 		UPDATE statements
@@ -239,33 +237,4 @@ func (r *repository) expireReady(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("expire ready: %w", err)
 	}
 	return tag.RowsAffected(), nil
-}
-
-type expiredObject struct {
-	ID  uuid.UUID
-	Key string
-}
-
-// expiredObjects lists expired statements whose PDF is still in S3. It waits
-// for grace after expiry so that a download link issued just before then
-// keeps working until the link itself expires.
-func (r *repository) expiredObjects(ctx context.Context, grace time.Duration, limit int) ([]expiredObject, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT id, s3_key FROM statements
-		WHERE status = 'expired' AND s3_key IS NOT NULL AND expires_at < now() - make_interval(secs => $1)
-		ORDER BY expires_at
-		LIMIT $2`, grace.Seconds(), limit)
-	if err != nil {
-		return nil, fmt.Errorf("select expired objects: %w", err)
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[expiredObject])
-}
-
-// clearS3Key records that an expired statement's PDF has been deleted.
-func (r *repository) clearS3Key(ctx context.Context, id uuid.UUID) error {
-	_, err := r.db.Exec(ctx, `UPDATE statements SET s3_key = NULL WHERE id = $1 AND status = 'expired'`, id)
-	if err != nil {
-		return fmt.Errorf("clear s3 key: %w", err)
-	}
-	return nil
 }

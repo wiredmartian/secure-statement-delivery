@@ -25,9 +25,9 @@ func TestValidatePassword(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidatePassword(tt.password, tt.email)
+			err := validatePassword(tt.password, tt.email)
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("ValidatePassword(%q) err=%v, wantErr=%v", tt.password, err, tt.wantErr)
+				t.Fatalf("validatePassword(%q) err=%v, wantErr=%v", tt.password, err, tt.wantErr)
 			}
 			var pe *PasswordPolicyError
 			if err != nil && !errors.As(err, &pe) {

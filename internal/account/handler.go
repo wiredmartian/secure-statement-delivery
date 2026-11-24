@@ -29,12 +29,12 @@ func (h *Handler) List(c *gin.Context) {
 func (h *Handler) Get(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("accountId"))
 	if err != nil {
-		NotFound(c)
+		notFound(c)
 		return
 	}
 	a, err := h.repo.Get(c.Request.Context(), auth.MustPrincipal(c).UserID, id)
 	if errors.Is(err, ErrNotFound) {
-		NotFound(c)
+		notFound(c)
 		return
 	}
 	if err != nil {
@@ -44,7 +44,7 @@ func (h *Handler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, a)
 }
 
-// NotFound writes the single response used for missing and foreign accounts.
-func NotFound(c *gin.Context) {
+// notFound writes the single response used for missing and foreign accounts.
+func notFound(c *gin.Context) {
 	httpx.Error(c, http.StatusNotFound, httpx.CodeNotFound, "account not found")
 }

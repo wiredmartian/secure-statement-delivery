@@ -25,7 +25,7 @@ const (
 	EventDownloadLinkIssued EventType = "download_link_issued"
 )
 
-// Event is one row of the security log behind GET /users/me/activity.
+// Event is one row of the security_events log.
 type Event struct {
 	UserID    uuid.UUID
 	Type      EventType

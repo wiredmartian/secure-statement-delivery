@@ -14,11 +14,11 @@ func TestHashAndVerifyPassword(t *testing.T) {
 		t.Fatalf("unexpected hash format: %s", hash)
 	}
 
-	ok, err := VerifyPassword("correct horse battery", hash)
+	ok, err := verifyPassword("correct horse battery", hash)
 	if err != nil || !ok {
 		t.Fatalf("correct password: ok=%v err=%v", ok, err)
 	}
-	ok, err = VerifyPassword("wrong horse battery", hash)
+	ok, err = verifyPassword("wrong horse battery", hash)
 	if err != nil || ok {
 		t.Fatalf("wrong password: ok=%v err=%v", ok, err)
 	}
@@ -38,7 +38,7 @@ func TestVerifyPasswordRejectsMalformedHashes(t *testing.T) {
 		"$argon2id$v=19$m=999999999,t=3,p=2$c2FsdHNhbHQ$a2V5a2V5a2V5a2V5a2V5a2V5",
 		"$argon2id$v=19$m=65536,t=3,p=2$!!!$a2V5a2V5a2V5a2V5a2V5a2V5",
 	} {
-		if ok, err := VerifyPassword("x", h); err == nil || ok {
+		if ok, err := verifyPassword("x", h); err == nil || ok {
 			t.Errorf("hash %q: expected error, got ok=%v err=%v", h, ok, err)
 		}
 	}
