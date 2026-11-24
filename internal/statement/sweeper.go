@@ -13,23 +13,22 @@ import (
 //   - re-queues pending statements that were never picked up or are due a retry
 //   - resets statements stuck in processing after a crash
 //   - marks ready statements past retention as expired
-//   - deletes expired statements' PDFs from S3
+//
+// It never deletes PDFs: the S3 bucket's lifecycle rule removes them.
 //
 // Every step is a conditional UPDATE or an idempotent job, so several API
 // tasks can run sweepers at the same time.
 type Sweeper struct {
 	repo        *repository
-	store       Store
 	queue       Enqueuer
 	maxAttempts int
 	staleAfter  time.Duration
 	log         *slog.Logger
 }
 
-func NewSweeper(pool *pgxpool.Pool, store Store, queue Enqueuer, maxAttempts int, log *slog.Logger) *Sweeper {
+func NewSweeper(pool *pgxpool.Pool, queue Enqueuer, maxAttempts int, log *slog.Logger) *Sweeper {
 	return &Sweeper{
 		repo:        newRepository(pool),
-		store:       store,
 		queue:       queue,
 		maxAttempts: maxAttempts,
 		staleAfter:  10 * time.Minute,
@@ -71,21 +70,5 @@ func (s *Sweeper) sweep(ctx context.Context) {
 
 	if _, err := s.repo.expireReady(ctx); err != nil {
 		s.log.ErrorContext(ctx, "sweep: expire ready", "error", err)
-	}
-
-	// Wait out the longest download-link lifetime after expiry before deleting.
-	expired, err := s.repo.expiredObjects(ctx, maxLinkTTL, 100)
-	if err != nil {
-		s.log.ErrorContext(ctx, "sweep: expired objects", "error", err)
-		return
-	}
-	for _, o := range expired {
-		if err := s.store.Delete(ctx, o.Key); err != nil {
-			s.log.ErrorContext(ctx, "sweep: delete object", "statement_id", o.ID, "error", err)
-			continue
-		}
-		if err := s.repo.clearS3Key(ctx, o.ID); err != nil {
-			s.log.ErrorContext(ctx, "sweep: clear key", "statement_id", o.ID, "error", err)
-		}
 	}
 }

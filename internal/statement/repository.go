@@ -74,8 +74,7 @@ func (r *repository) hasNewerTransactions(ctx context.Context, accountID uuid.UU
 }
 
 // markExpired releases a ready statement's live slot so the range can be
-// regenerated. expires_at moves forward to now, which starts the countdown to
-// the sweeper deleting its PDF.
+// regenerated. expires_at moves forward to now, recording when it expired.
 func (r *repository) markExpired(ctx context.Context, id uuid.UUID) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE statements SET status = 'expired', expires_at = LEAST(expires_at, now())
@@ -239,33 +238,4 @@ func (r *repository) expireReady(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("expire ready: %w", err)
 	}
 	return tag.RowsAffected(), nil
-}
-
-type expiredObject struct {
-	ID  uuid.UUID
-	Key string
-}
-
-// expiredObjects lists expired statements whose PDF is still in S3. It waits
-// for grace after expiry so that a download link issued just before then
-// keeps working until the link itself expires.
-func (r *repository) expiredObjects(ctx context.Context, grace time.Duration, limit int) ([]expiredObject, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT id, s3_key FROM statements
-		WHERE status = 'expired' AND s3_key IS NOT NULL AND expires_at < now() - make_interval(secs => $1)
-		ORDER BY expires_at
-		LIMIT $2`, grace.Seconds(), limit)
-	if err != nil {
-		return nil, fmt.Errorf("select expired objects: %w", err)
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[expiredObject])
-}
-
-// clearS3Key records that an expired statement's PDF has been deleted.
-func (r *repository) clearS3Key(ctx context.Context, id uuid.UUID) error {
-	_, err := r.db.Exec(ctx, `UPDATE statements SET s3_key = NULL WHERE id = $1 AND status = 'expired'`, id)
-	if err != nil {
-		return fmt.Errorf("clear s3 key: %w", err)
-	}
-	return nil
 }

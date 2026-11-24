@@ -57,7 +57,9 @@ aws s3api put-public-access-block --bucket "$S3_BUCKET" \
 
 In `us-east-1`, leave out the `--create-bucket-configuration` line.
 
-Optional, but recommended: add a lifecycle rule so S3 also deletes old PDFs. This is a backstop: the API already deletes each PDF 15 minutes after its statement expires, which is 30 days after generation (`STATEMENT_RETENTION`).
+Add a lifecycle rule so S3 deletes old PDFs. **This rule is what deletes PDFs; the API never does.** The API stops issuing download links once a statement expires, 30 days after generation (`STATEMENT_RETENTION`).
+
+The rule must keep objects for at least one day longer than `STATEMENT_RETENTION`. If it deleted a PDF while its statement was still `ready`, download links would return `NoSuchKey`. S3 counts the days from the object's upload and rounds deletion up to the next midnight UTC, so 31 days is right for the default 30-day retention. If you change one, change the other.
 
 ```sh
 aws s3api put-bucket-lifecycle-configuration --bucket "$S3_BUCKET" --lifecycle-configuration '{
@@ -81,7 +83,7 @@ Whichever you use needs at least this policy. Replace `YOUR_BUCKET`.
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Action": ["s3:PutObject", "s3:GetObject"],
       "Resource": "arn:aws:s3:::YOUR_BUCKET/statements/*"
     },
     {
@@ -302,22 +304,195 @@ All configuration is through environment variables. For local runs they can also
 
 ## 9. Deploying to AWS Fargate
 
-The image used in production is the same one used locally.
+Production runs the same image as local development. The only differences are where the configuration comes from and how the service gets AWS access:
+
+| | Local (sections 4 and 5) | AWS |
+|---|---|---|
+| AWS credentials | `AWS_PROFILE` or access keys in `.env` | **ECS task role**. No access keys anywhere |
+| Database | PostgreSQL in Docker | **Amazon RDS for PostgreSQL** |
+| `DATABASE_URL`, `JWT_SIGNING_KEY`, `JWT_ISSUER` | `.env` | **AWS Secrets Manager**, injected by ECS when the task starts |
+| Everything else | `.env` | Plain **environment variables** in the task definition |
+| Logs | Terminal | **CloudWatch Logs**: JSON lines, one per request |
+
+### 9.1 Architecture
+
+![AWS architecture: an Application Load Balancer in a public subnet, an ECS service on Fargate in a private application subnet, RDS for PostgreSQL in a private database subnet, a private S3 bucket, and Secrets Manager, ECR, CloudWatch Logs and the two IAM roles](docs/aws-architecture.png)
+
+The editable source is [`docs/aws-architecture.drawio`](docs/aws-architecture.drawio). Open it in [draw.io](https://app.diagrams.net) or the draw.io desktop app.
+
+- **TLS:** the load balancer terminates it. The API's security headers include HSTS.
+- **Subnets:** the tasks and RDS run in private subnets.
+- **Reaching AWS services:** the tasks need either a NAT gateway or VPC endpoints for S3 (a gateway endpoint), ECR (`ecr.api`, `ecr.dkr`), Secrets Manager and CloudWatch Logs.
+- **Downloads:** customers download PDFs straight from S3 through presigned URLs. PDF traffic never passes through the API.
+
+### 9.2 Build and push the image
+
+Build for the platform the task runs on: `linux/amd64` for x86 Fargate, or `linux/arm64` for Graviton.
 
 ```sh
-make docker-build                    # docker buildx build --platform linux/amd64 -t secure-statement-delivery .
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+REGION=eu-west-1
+REPO=$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com/secure-statement-delivery
+TAG=$(git rev-parse --short HEAD)
+
+aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com
+docker buildx build --platform linux/amd64 -t $REPO:$TAG --push .
 ```
 
-Tag the image and push it to ECR. In the ECS task definition:
+Deploy by the immutable tag (the commit), not `latest`.
 
-- **Health check:** set the container health check to `["CMD", "/usr/local/bin/api", "healthcheck"]`. ECS ignores the Dockerfile's `HEALTHCHECK`, and the image has no `curl`. Point the load balancer's target group at `/health`, or at `/health/ready` to include the database and S3.
-- **Credentials:** grant S3 access through the **task role**, using the policy from section 2.2. Don't set AWS keys.
-- **Secrets:** pass `DATABASE_URL` and `JWT_SIGNING_KEY` as ECS secrets from Secrets Manager or SSM, not as plain environment variables.
-- **Proxies:** set `TRUSTED_PROXIES` to the VPC CIDR so client IPs come from the ALB's `X-Forwarded-For`.
-- **Shutdown:** keep the default 30-second stop timeout. On `SIGTERM`, the API stops accepting requests and gives in-flight PDFs up to 25 seconds to finish. Any it doesn't finish are picked up again by another task.
-- **Migrations:** these run on startup, and several tasks can start at once safely because they take turns on a PostgreSQL advisory lock.
-- **Demo data:** don't run `seed` against production.
+### 9.3 Store the secrets in Secrets Manager
 
+Create **one secret** for the service, holding a JSON object with the three sensitive values:
+
+| Key | Value |
+|---|---|
+| `DATABASE_URL` | `postgres://<user>:<password>@<rds-endpoint>:5432/<db>?sslmode=require`. URL-encode the password if it contains characters such as `@`, `:` or `/` |
+| `JWT_SIGNING_KEY` | A random key of at least 32 bytes |
+| `JWT_ISSUER` | For example `secure-statement-delivery` |
+
+```sh
+read -rs DATABASE_URL    # paste the connection string; it is not echoed or saved in shell history
+
+aws secretsmanager create-secret --name secure-statement-delivery/app \
+  --secret-string "$(jq -n --arg db "$DATABASE_URL" --arg key "$(openssl rand -base64 48)" \
+      '{DATABASE_URL: $db, JWT_SIGNING_KEY: $key, JWT_ISSUER: "secure-statement-delivery"}')"
+unset DATABASE_URL
+```
+
+Notes:
+
+- **RDS's own credentials secret isn't enough.** If RDS manages the master password in Secrets Manager, that secret holds a username and password, not a connection URL. Use a separate database user for the application, with rights only on its own database, and store its URL here.
+- **TLS to RDS:** `sslmode=require` encrypts the connection. To also verify the server certificate (`sslmode=verify-full`), the RDS CA bundle has to be added to the image and named with `sslrootcert`, because the distroless image only trusts public CAs.
+- **Rotation:** secrets are read when a task starts. After changing one, start new tasks with `aws ecs update-service --force-new-deployment`.
+  - A new `JWT_SIGNING_KEY` invalidates access tokens, which only live for 15 minutes.
+  - Refresh tokens keep working, because they are random values checked against the database, not signed JWTs.
+
+### 9.4 IAM roles
+
+ECS uses two separate roles. Keep their permissions apart.
+
+**Task execution role.** ECS itself uses it to start the task: pull the image, write logs and read the secret. Attach the AWS managed policy `AmazonECSTaskExecutionRolePolicy`, plus:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "secretsmanager:GetSecretValue",
+    "Resource": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:secure-statement-delivery/app-*"
+  }]
+}
+```
+
+If the secret is encrypted with a customer-managed KMS key, also allow `kms:Decrypt` on that key.
+
+**Task role.** The application uses it at runtime. The AWS SDK picks up its credentials automatically from the Fargate credentials endpoint, so no `AWS_*` key variables are set. It needs S3 only, as in section 2.2:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::YOUR_BUCKET/statements/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::YOUR_BUCKET"
+    }
+  ]
+}
+```
+
+Download links are signed with the task role's temporary credentials, and a presigned URL stops working when those credentials expire. The S3 client replaces them 20 minutes before they expire, so a link (15 minutes at most) always outlives them.
+
+### 9.5 Task definition
+
+The parts that matter, with secrets and plain variables separated:
+
+```json
+{
+  "family": "secure-statement-delivery",
+  "requiresCompatibilities": ["FARGATE"],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/secure-statement-delivery-execution",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/secure-statement-delivery-task",
+  "containerDefinitions": [{
+    "name": "api",
+    "image": "ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/secure-statement-delivery:GIT_SHA",
+    "essential": true,
+    "portMappings": [{ "containerPort": 8080, "protocol": "tcp" }],
+    "secrets": [
+      { "name": "DATABASE_URL",    "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:secure-statement-delivery/app-AbCdEf:DATABASE_URL::" },
+      { "name": "JWT_SIGNING_KEY", "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:secure-statement-delivery/app-AbCdEf:JWT_SIGNING_KEY::" },
+      { "name": "JWT_ISSUER",      "valueFrom": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:secure-statement-delivery/app-AbCdEf:JWT_ISSUER::" }
+    ],
+    "environment": [
+      { "name": "AWS_REGION",                  "value": "eu-west-1" },
+      { "name": "S3_BUCKET",                   "value": "YOUR_BUCKET" },
+      { "name": "TRUSTED_PROXIES",             "value": "10.0.0.0/16" },
+      { "name": "BANK_NAME",                   "value": "Secure Statement Bank" },
+      { "name": "ACCESS_TOKEN_TTL",            "value": "15m" },
+      { "name": "REFRESH_TOKEN_TTL",           "value": "168h" },
+      { "name": "STATEMENT_RETENTION",         "value": "720h" },
+      { "name": "STATEMENT_REQUESTS_PER_HOUR", "value": "30" },
+      { "name": "WORKER_CONCURRENCY",          "value": "2" }
+    ],
+    "healthCheck": {
+      "command": ["CMD", "/usr/local/bin/api", "healthcheck"],
+      "interval": 15, "timeout": 5, "retries": 3, "startPeriod": 30
+    },
+    "stopTimeout": 30,
+    "logConfiguration": {
+      "logDriver": "awslogs",
+      "options": {
+        "awslogs-group": "/ecs/secure-statement-delivery",
+        "awslogs-region": "eu-west-1",
+        "awslogs-stream-prefix": "api"
+      }
+    }
+  }]
+}
+```
+
+- **No credentials in the environment:** there are no `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `AWS_PROFILE` variables. The task role replaces them.
+- **No `.env` file:** the image doesn't contain one (`.dockerignore` excludes it), so dotenv loading does nothing and only the task definition's values apply.
+- **Required values:**
+  - If `DATABASE_URL`, `S3_BUCKET` or `JWT_SIGNING_KEY` is missing, or the key is shorter than 32 bytes, the task exits at startup.
+  - The error is in CloudWatch, listing every problem at once.
+- **Secret references:** the `valueFrom` format `<secret-arn>:<json-key>::` selects one key from the JSON secret. Use the full ARN, including the random suffix Secrets Manager adds.
+- **Health check:** the container health check runs the binary itself, because the image has no shell or `curl`; ECS ignores the Dockerfile's `HEALTHCHECK`. Point the load balancer's target group at `/health` on port 8080.
+- **Readiness:** `/health/ready` also checks RDS and S3. Use it for alarms or a deployment smoke test rather than the target group, so a short RDS blip doesn't take every task out of the load balancer.
+- **Memory:** 1 GB is comfortable with the default 2 workers. A 3-year statement of 50,000 transactions peaks at about 155 MB while rendering, because the PDF library builds the whole document in memory.
+
+### 9.6 Security groups
+
+| Group | Inbound | Outbound |
+|---|---|---|
+| Load balancer | 443 from the internet | 8080 to the tasks' group |
+| Tasks | 8080 from the load balancer's group only | 5432 to the RDS group; 443 to AWS services (via NAT or VPC endpoints) |
+| RDS | 5432 from the tasks' group only | none needed |
+
+Set `TRUSTED_PROXIES` to the VPC CIDR (or the load balancer subnets). Client IPs in the audit tables and rate limits then come from the load balancer's `X-Forwarded-For`, and clients can't spoof them.
+
+### 9.7 Running it
+
+- **Migrations:** these run on startup. Several tasks can start at the same time safely, because they take turns on a PostgreSQL advisory lock. The application's database user therefore needs rights to create and alter tables in its database.
+- **Deploys and shutdown:** ECS sends `SIGTERM` and waits `stopTimeout` (30 seconds). The API stops accepting requests and gives in-flight PDFs up to 25 seconds to finish. A statement interrupted mid-generation is picked up again by the sweeper in a running task, so nothing is lost.
+- **Scaling:**
+  - Every task runs its own worker pool and sweeper. They coordinate through the database, so adding tasks adds generation capacity with no other changes.
+  - The per-IP rate limits are kept in memory in each task, so the effective limit grows with the task count. The per-customer hourly statement limit is enforced in the database and holds across tasks.
+- **S3:**
+  - Keep Block Public Access on.
+  - Add the lifecycle rule from section 2.1. It is the only thing that deletes PDFs, so it is required, not optional. Keep its expiry at least one day longer than `STATEMENT_RETENTION`.
+  - Bucket versioning would keep deleted PDFs as old versions. Leave it off, or add a lifecycle rule that removes noncurrent versions.
+- **Demo data:** never run `seed` against the production database.
 ## 10. Troubleshooting
 
 | Symptom | Cause and fix |
