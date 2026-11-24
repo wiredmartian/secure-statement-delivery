@@ -13,8 +13,8 @@ func TestFormatAmount(t *testing.T) {
 		"0": "0.00", "5": "5.00", "12.5": "12.50", "-3.10": "-3.10", "1234": "1,234.00",
 		"-1234567.89": "-1,234,567.89", "100000": "100,000.00", "-0.00": "0.00", "999.999": "999.99",
 	} {
-		if got := FormatAmount(in); got != want {
-			t.Errorf("FormatAmount(%q) = %q, want %q", in, got, want)
+		if got := formatAmount(in); got != want {
+			t.Errorf("formatAmount(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

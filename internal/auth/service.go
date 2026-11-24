@@ -47,7 +47,7 @@ func normalizeEmail(email string) string { return strings.ToLower(strings.TrimSp
 // Register creates an account and returns its ID.
 func (s *Service) Register(ctx context.Context, email, password, fullName string) (uuid.UUID, error) {
 	email = normalizeEmail(email)
-	if err := ValidatePassword(password, email); err != nil {
+	if err := validatePassword(password, email); err != nil {
 		return uuid.Nil, err
 	}
 	hash, err := HashPassword(password)
@@ -73,7 +73,7 @@ func (s *Service) Login(ctx context.Context, email, password string, meta Reques
 		return TokenPair{}, &LockedError{Until: *u.LockedUntil}
 	}
 
-	ok, err := VerifyPassword(password, u.PasswordHash)
+	ok, err := verifyPassword(password, u.PasswordHash)
 	if err != nil {
 		return TokenPair{}, err
 	}
@@ -170,7 +170,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, current, next
 	if err != nil {
 		return err
 	}
-	ok, err := VerifyPassword(current, u.PasswordHash)
+	ok, err := verifyPassword(current, u.PasswordHash)
 	if err != nil {
 		return err
 	}
@@ -180,7 +180,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, current, next
 	if current == next {
 		return &PasswordPolicyError{Reason: "new password must be different from the current password"}
 	}
-	if err := ValidatePassword(next, u.Email); err != nil {
+	if err := validatePassword(next, u.Email); err != nil {
 		return err
 	}
 	hash, err := HashPassword(next)

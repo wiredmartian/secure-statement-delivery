@@ -16,12 +16,11 @@ type repository struct{ db database.DBTX }
 
 func newRepository(db database.DBTX) *repository { return &repository{db: db} }
 
-const userColumns = `id, email, password_hash, full_name, email_verified, failed_login_count, locked_until, created_at`
+const userColumns = `id, email, password_hash, locked_until`
 
 func scanUser(row pgx.Row) (user, error) {
 	var u user
-	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.FullName, &u.EmailVerified,
-		&u.FailedLoginCount, &u.LockedUntil, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.LockedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return user{}, errUserNotFound
 	}

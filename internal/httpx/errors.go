@@ -1,5 +1,5 @@
 // Package httpx holds shared HTTP helpers: the consistent error shape,
-// strict JSON binding and pagination cursors.
+// strict JSON binding and the date type used in responses.
 package httpx
 
 import (

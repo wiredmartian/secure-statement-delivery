@@ -11,7 +11,7 @@ import (
 	"github.com/wiredmartian/secure-statement-delivery/internal/httpx"
 )
 
-const HeaderRequestID = "X-Request-ID"
+const headerRequestID = "X-Request-ID"
 
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
@@ -19,12 +19,12 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // otherwise generates one, and echoes it on the response.
 func RequestID() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id := c.GetHeader(HeaderRequestID)
+		id := c.GetHeader(headerRequestID)
 		if !validRequestID.MatchString(id) {
 			id = uuid.NewString()
 		}
 		c.Set(httpx.RequestIDKey, id)
-		c.Header(HeaderRequestID, id)
+		c.Header(headerRequestID, id)
 		c.Next()
 	}
 }

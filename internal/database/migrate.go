@@ -5,7 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"log/slog"
-	"sort"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -62,7 +62,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			names = append(names, e.Name())
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 
 	rows, err := conn.Query(ctx, `SELECT name FROM schema_migrations`)
 	if err != nil {

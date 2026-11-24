@@ -15,8 +15,8 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-// MaxJSONBodyBytes caps request bodies decoded by BindJSON.
-const MaxJSONBodyBytes = 64 << 10
+// maxJSONBodyBytes caps request bodies decoded by BindJSON.
+const maxJSONBodyBytes = 64 << 10
 
 func init() {
 	// Report validation errors using JSON field names (full_name, not FullName).
@@ -40,7 +40,7 @@ func BindJSON(c *gin.Context, dst any) bool {
 		return false
 	}
 
-	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, MaxJSONBodyBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxJSONBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		writeDecodeError(c, err)
@@ -75,7 +75,7 @@ func writeDecodeError(c *gin.Context, err error) {
 	switch {
 	case errors.As(err, &maxErr):
 		Error(c, http.StatusRequestEntityTooLarge, CodeBodyTooLarge,
-			fmt.Sprintf("request body must not exceed %d bytes", MaxJSONBodyBytes))
+			fmt.Sprintf("request body must not exceed %d bytes", maxJSONBodyBytes))
 	case errors.Is(err, io.EOF):
 		Error(c, http.StatusBadRequest, CodeInvalidJSON, "request body must not be empty")
 	case errors.As(err, &typeErr) && typeErr.Field != "":
@@ -98,11 +98,9 @@ func describe(fe validator.FieldError) string {
 	case "email":
 		return "must be a valid email address"
 	case "max":
-		return "must be at most " + fe.Param() + " characters"
+		return "must be at most " + fe.Param() + unit(fe)
 	case "min":
-		return "must be at least " + fe.Param() + " characters"
-	case "oneof":
-		return "must be one of: " + fe.Param()
+		return "must be at least " + fe.Param() + unit(fe)
 	case "uuid":
 		return "must be a UUID"
 	case "datetime":
@@ -110,4 +108,12 @@ func describe(fe validator.FieldError) string {
 	default:
 		return "is invalid"
 	}
+}
+
+// unit names what min and max count: characters for strings, nothing for numbers.
+func unit(fe validator.FieldError) string {
+	if fe.Kind() == reflect.String {
+		return " characters"
+	}
+	return ""
 }

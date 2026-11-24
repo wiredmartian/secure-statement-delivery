@@ -26,7 +26,6 @@ func registerRoutes(r *gin.Engine, h handlers) {
 	authed := v1.Group("", auth.RequireAuth(h.tokens))
 	authed.POST("/auth/logout", h.auth.Logout)
 	authed.POST("/auth/change-password", middleware.PerIP(10*time.Second, 5), h.auth.ChangePassword)
-	authed.GET("/users/me", h.user.Me)
 
 	authed.GET("/accounts", h.account.List)
 	authed.GET("/accounts/:accountId", h.account.Get)
@@ -37,5 +36,4 @@ func registerRoutes(r *gin.Engine, h handlers) {
 	authed.GET("/statements/:id", middleware.PerIP(200*time.Millisecond, 30), h.statement.Get)
 	authed.POST("/statements/:id/download-link", middleware.PerIP(2*time.Second, 10), h.statement.DownloadLink)
 	authed.GET("/statements/:id/downloads", h.statement.Downloads)
-
 }

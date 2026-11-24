@@ -23,7 +23,9 @@ const (
 )
 
 type GeneratorConfig struct {
-	BankName    string
+	BankName string
+	// Retention is how long a generated PDF stays downloadable. The S3
+	// lifecycle rule must keep objects for longer (retention + 1 day).
 	Retention   time.Duration
 	MaxAttempts int
 }

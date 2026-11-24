@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Sweeper does periodic recovery and cleanup, so nothing depends on an
+// Sweeper does periodic recovery and expiry, so nothing depends on an
 // in-memory queue surviving:
 //   - re-queues pending statements that were never picked up or are due a retry
 //   - resets statements stuck in processing after a crash

@@ -20,14 +20,14 @@ func newRepository(db database.DBTX) *repository { return &repository{db: db} }
 // reads are correct even before the sweeper updates the row.
 const effectiveStatus = `CASE WHEN s.status = 'ready' AND s.expires_at <= now() THEN 'expired' ELSE s.status END`
 
-const columns = `s.id, s.account_id, s.user_id, s.start_date, s.end_date, ` + effectiveStatus + `,
-	s.s3_key, s.file_size, s.idempotency_key, s.error_message, s.source_max_transaction_id,
+const columns = `s.id, s.account_id, s.start_date, s.end_date, ` + effectiveStatus + `,
+	s.s3_key, s.file_size, s.error_message, s.source_max_transaction_id,
 	s.created_at, s.completed_at, s.expires_at`
 
 func scan(row pgx.Row) (Statement, error) {
 	var s Statement
-	err := row.Scan(&s.ID, &s.AccountID, &s.UserID, &s.StartDate, &s.EndDate, &s.Status,
-		&s.S3Key, &s.FileSize, &s.IdempotencyKey, &s.ErrorMessage, &s.SourceMaxTransactionID,
+	err := row.Scan(&s.ID, &s.AccountID, &s.StartDate, &s.EndDate, &s.Status,
+		&s.S3Key, &s.FileSize, &s.ErrorMessage, &s.SourceMaxTransactionID,
 		&s.CreatedAt, &s.CompletedAt, &s.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Statement{}, ErrNotFound
@@ -162,8 +162,7 @@ func (r *repository) claim(ctx context.Context, id uuid.UUID) (job, error) {
 }
 
 // markReady completes a statement. It returns false if the sweeper reclaimed
-// the statement while it was generating, in which case the caller removes the
-// uploaded object.
+// the statement while it was generating; another attempt then owns it.
 func (r *repository) markReady(ctx context.Context, id uuid.UUID, key string, size, watermark int64, retention time.Duration) (bool, error) {
 	tag, err := r.db.Exec(ctx, `
 		UPDATE statements

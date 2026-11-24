@@ -2,6 +2,7 @@ package statement
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -216,9 +217,13 @@ func statementID(c *gin.Context) (uuid.UUID, bool) {
 	return id, true
 }
 
-// mustParseDate parses a date the binding tag has already validated.
+// mustParseDate parses a date the binding tag has already validated, so an
+// error here is a programming bug.
 func mustParseDate(s string) time.Time {
-	t, _ := time.Parse(time.DateOnly, s)
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		panic(fmt.Sprintf("statement: date %q passed validation but does not parse: %v", s, err))
+	}
 	return t
 }
 
@@ -226,8 +231,8 @@ func validIdempotencyKey(k string) bool {
 	if len(k) > 255 {
 		return false
 	}
-	for i := 0; i < len(k); i++ {
-		if k[i] < 0x21 || k[i] > 0x7e {
+	for _, b := range []byte(k) {
+		if b < 0x21 || b > 0x7e { // printable ASCII, no spaces
 			return false
 		}
 	}
