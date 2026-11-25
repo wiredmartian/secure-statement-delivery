@@ -157,15 +157,14 @@ All configuration comes from environment variables; locally, also from `.env`. I
 
 Production runs the same image. On AWS:
 
-- **AWS access** comes from the **ECS task role**; no access keys are configured.
-- **The database** is **Amazon RDS for PostgreSQL**.
-- **`DATABASE_URL`, `JWT_SIGNING_KEY` and `JWT_ISSUER`** come from **Secrets Manager**, injected by ECS when a task starts. Everything else is a plain environment variable in the task definition.
-- **Logs** go to **CloudWatch Logs**, one JSON line per request.
-- **Health checks:** point the load balancer's target group at `/health`. The image has no shell or `curl`, so the task definition's container health check runs the binary itself: `["CMD", "/usr/local/bin/api", "healthcheck"]`.
-
 ![AWS deployment architecture](docs/aws-deployment-architecture.png)
 
 The editable source is [`docs/aws-architecture.drawio`](docs/aws-architecture.drawio).
+
+- **AWS access** comes from the **ECS task role**; no access keys are configured.
+- **The database** is **Amazon RDS for PostgreSQL**.
+- **`DATABASE_URL`, `JWT_SIGNING_KEY` and `JWT_ISSUER`** come from **Secrets Manager**, injected by ECS when a task starts. Everything else is a plain environment variable in the task definition.
+
 
 ### 9.1 Image
 
@@ -173,10 +172,9 @@ Build the image for the task's platform (`linux/amd64`, or `linux/arm64` for Gra
 
 ### 9.2 Secrets
 
-Create one JSON secret, for example `secure-statement-delivery/app`, holding the three sensitive values: `DATABASE_URL`, `JWT_SIGNING_KEY` (a random key of at least 32 bytes) and `JWT_ISSUER`. The task definition references each key in it.
+Create one JSON secret, for example `secure-statement-delivery/app`, holding these values: `DATABASE_URL`, `JWT_SIGNING_KEY` (a random key of at least 32 bytes) and `JWT_ISSUER`. The task definition references each key in it.
 
-- **`DATABASE_URL`** is `postgres://<user>:<password>@<rds-endpoint>:5432/<db>?sslmode=require`, for an application user with rights only on its own database. URL-encode the password if it contains `@`, `:` or `/`. RDS's own managed secret holds a username and password, not a URL, so it can't be used directly.
-- **`sslmode=require`** encrypts the connection. Verifying the certificate (`verify-full`) would need the RDS CA bundle added to the image.
+- **`DATABASE_URL`** is `postgres://<user>:<password>@<rds-endpoint>:5432/<db>?sslmode=require`. URL-encode the password if it contains `@`, `:` or `/`. It is the only database setting the API needs.
 - **Secrets are read at task start**, so changing one needs a new deployment.
 
 ### 9.3 IAM roles

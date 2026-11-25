@@ -65,6 +65,7 @@ jobs:
 
   docker:
     name: Docker image
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
