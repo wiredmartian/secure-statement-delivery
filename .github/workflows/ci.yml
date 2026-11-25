@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # The database tests run against this PostgreSQL. Each test creates and
+    # drops its own schema.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: statements
+          POSTGRES_PASSWORD: statements
+          POSTGRES_DB: statements
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U statements -d statements"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        env:
+          TEST_DATABASE_URL: postgres://statements:statements@localhost:5432/statements?sslmode=disable
+        run: go test -race ./...
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t secure-statement-delivery:ci .
+
+      - name: Check the binaries run
+        run: |
+          # With no configuration, both binaries must refuse to start and say why.
+          check() {
+            local want=$1; shift
+            if docker run --rm "$@" > out.txt 2>&1; then
+              echo "started without configuration:"; cat out.txt; exit 1
+            fi
+            grep -q "$want" out.txt || { echo "expected \"$want\" in:"; cat out.txt; exit 1; }
+          }
+          check "DATABASE_URL is required" secure-statement-delivery:ci
+          check "DATABASE_URL is not set" --entrypoint /usr/local/bin/seed secure-statement-delivery:ci
