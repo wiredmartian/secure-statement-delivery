@@ -1,36 +1,22 @@
-package database
+package database_test
 
 import (
-	"context"
-	"os"
 	"sync"
 	"testing"
+
+	"github.com/wiredmartian/secure-statement-delivery/internal/database"
+	"github.com/wiredmartian/secure-statement-delivery/internal/database/dbtest"
 )
 
-// TestMigrate needs a disposable PostgreSQL database; it is skipped unless
-// TEST_DATABASE_URL is set. It drops and recreates the public schema.
-//
-//	TEST_DATABASE_URL=postgres://postgres@localhost:5432/test?sslmode=disable go test ./internal/database
 func TestMigrate(t *testing.T) {
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
-	ctx := context.Background()
-	pool, err := Connect(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if _, err := pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
-		t.Fatal(err)
-	}
+	pool, schema := dbtest.NewEmpty(t)
+	ctx := t.Context()
 
 	// Several instances starting at once must not trip over each other.
 	var wg sync.WaitGroup
 	errs := make(chan error, 4)
 	for range 4 {
-		wg.Go(func() { errs <- Migrate(ctx, pool) })
+		wg.Go(func() { errs <- database.Migrate(ctx, pool) })
 	}
 	wg.Wait()
 	close(errs)
@@ -40,7 +26,10 @@ func TestMigrate(t *testing.T) {
 		}
 	}
 
-	entries, _ := migrationFS.ReadDir("migrations")
+	entries, err := database.MigrationFS.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var recorded int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&recorded); err != nil {
 		t.Fatal(err)
@@ -52,9 +41,9 @@ func TestMigrate(t *testing.T) {
 	var tables int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(*) FROM pg_tables
-		WHERE schemaname = 'public' AND tablename IN
-		  ('users','accounts','transactions','refresh_tokens','statements','download_audit','security_events')`).
-		Scan(&tables); err != nil {
+		WHERE schemaname = $1 AND tablename IN
+		  ('users','accounts','transactions','refresh_tokens','statements','download_audit','security_events')`,
+		schema).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
 	if tables != 7 {
@@ -62,15 +51,18 @@ func TestMigrate(t *testing.T) {
 	}
 
 	// Running again is a no-op.
-	if err := Migrate(ctx, pool); err != nil {
+	if err := database.Migrate(ctx, pool); err != nil {
 		t.Fatalf("second run: %v", err)
 	}
 
-	// The advisory lock must be released afterwards.
+	// The advisory lock must be released afterwards. Only this test's own
+	// sessions are checked: other packages may be migrating at the same time.
 	var held bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = $1::bigint::oid)`,
-		migrationLockID).Scan(&held); err != nil {
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+			WHERE l.locktype = 'advisory' AND l.objid = $1::bigint::oid AND a.application_name = $2)`,
+		database.MigrationLockID, schema).Scan(&held); err != nil {
 		t.Fatal(err)
 	}
 	if held {
